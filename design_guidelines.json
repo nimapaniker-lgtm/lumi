@@ -1,0 +1,165 @@
+{
+  "project_name": "Lumiqo",
+  "platform": "react_native_expo",
+  "theme": "dark",
+  "archetype": "5 (Jewel & Luxury)",
+  "aesthetic": "Premium, sophisticated, dark navy backgrounds with violet and gold accents, ambient glows, glassmorphism cards, subtle gradients, and premium shadows. Aimed at a $50/mo SaaS product feel. Heavy use of micro-animations, haptic feedback.",
+  "typography": {
+    "fonts": {
+      "heading": "Playfair Display",
+      "body": "DM Sans",
+      "eyebrow": "DM Mono"
+    },
+    "hierarchy": {
+      "h1": "text-4xl font-serif tracking-tight text-ivory",
+      "h2": "text-3xl font-serif tracking-tight text-ivory",
+      "h3": "text-2xl font-serif text-ivory",
+      "h4": "text-xl font-serif text-ivory",
+      "body": "text-base font-sans text-ivory2",
+      "small": "text-sm font-sans text-muted",
+      "eyebrow": "text-xs font-mono uppercase tracking-[0.2em] text-gold"
+    }
+  },
+  "colors": {
+    "background": {
+      "primary": "#0B0F2E",
+      "secondary": "#131840",
+      "tertiary": "#1A1F4A"
+    },
+    "accent": {
+      "violet": "#7C5CFC",
+      "light_violet": "#9B7FFD",
+      "dark_violet": "#5A3ECA",
+      "lavender": "#C8B8FF",
+      "lavender2": "#EDE8FF",
+      "gold": "#D4A843",
+      "light_gold": "#F0C76A"
+    },
+    "text": {
+      "primary": "#FAF8F2",
+      "secondary": "#F4F2FA",
+      "muted": "#6B5FAA"
+    },
+    "status": {
+      "success": "#1D9E75",
+      "error": "#E05C5C",
+      "warning": "#E8883A"
+    }
+  },
+  "spacing_and_layout": {
+    "generous_spacing": true,
+    "container_padding": "px-6",
+    "section_gap": "gap-8",
+    "item_gap": "gap-4",
+    "border_radius": {
+      "card": "rounded-2xl",
+      "button": "rounded-full",
+      "chip": "rounded-full",
+      "input": "rounded-xl"
+    }
+  },
+  "surfaces_and_effects": {
+    "glassmorphism": {
+      "card": "bg-[#131840]/70 border border-[#C8B8FF]/20 overflow-hidden",
+      "header": "bg-[#0B0F2E]/80 border-b border-[#C8B8FF]/10"
+    },
+    "ambient_glow": {
+      "violet": "shadow-[0_0_20px_rgba(124,92,252,0.3)]",
+      "gold": "shadow-[0_0_20px_rgba(212,168,67,0.3)]"
+    },
+    "shadows": {
+      "premium": "shadow-lg shadow-[#000000]/50"
+    }
+  },
+  "motion_and_animations": {
+    "library": "react-native-reanimated",
+    "interactions": {
+      "button_press": "Scale down slightly (0.95) with spring animation",
+      "card_press": "Subtle scale down (0.98) and border highlight",
+      "screen_transition": "Fade and slight slide up",
+      "splash_screen": "Cinematic ambient orbs floating slowly, logo fade-in with slight scale up"
+    },
+    "haptics": "Use react-native-haptic-feedback (impactLight for tabs/chips, impactMedium for primary actions like booking)"
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-violet text-ivory py-4 px-6 rounded-full font-sans font-bold text-center flex-row justify-center items-center shadow-[0_4px_14px_rgba(124,92,252,0.4)]",
+      "secondary": "bg-navy3 border border-violet text-lavender py-4 px-6 rounded-full font-sans font-semibold text-center flex-row justify-center items-center",
+      "gold_accent": "bg-gold text-navy py-4 px-6 rounded-full font-sans font-bold text-center shadow-[0_4px_14px_rgba(212,168,67,0.4)]"
+    },
+    "chips": {
+      "active": "bg-violet text-ivory px-4 py-2 rounded-full font-sans text-sm",
+      "inactive": "bg-navy3 border border-muted/30 text-muted px-4 py-2 rounded-full font-sans text-sm"
+    },
+    "inputs": {
+      "text": "bg-navy2 border border-muted/30 rounded-xl px-4 py-3 text-ivory font-sans focus:border-violet focus:bg-navy3"
+    },
+    "cards": {
+      "centre": "bg-[#131840]/70 border border-[#C8B8FF]/10 rounded-2xl overflow-hidden mb-4",
+      "stats": "bg-[#131840] border border-[#C8B8FF]/10 rounded-2xl p-4 flex-1"
+    }
+  },
+  "screens": {
+    "splash": "Cinematic dark navy with animated glowing violet and gold orbs. Logo centered. Fade transition.",
+    "role_selection": "Clean glassmorphic cards for Super Admin, Centre Admin, and Student.",
+    "student_tabs": "Bottom tabs with BlurView background. Icons: Home, Map, Calendar, User.",
+    "browse_centres": "Hero search bar. Horizontal scroll for class filter chips (1st-12th Std). Vertical list of centre cards. Cards show banner, logo, name, location, timing, fees, rating, and 'Book' CTA.",
+    "centre_detail": "Parallax banner header. Faculty cards (horizontal scroll). Subject grid. Batch slot chips. Sticky bottom booking panel with Gold primary action.",
+    "booking_flow": "Step-by-step modal or screen sequence: Subject -> Class -> Batch -> Contact -> Date -> Confirm. Progress indicator using gold/violet.",
+    "centre_admin_dashboard": "Stats cards at top. Recent appointments list. Manage tabs for classes, batches, students.",
+    "super_admin_dashboard": "Platform stats. Centres CRUD list. Unread notification badges.",
+    "notifications": "List of alerts. Unread items have a glowing violet dot.",
+    "analytics": "Charts showing growth and revenue, styled with Violet, Gold, and Lavender."
+  },
+  "testing": {
+    "attributes": "All interactive and key informational elements MUST include a data-testid (or testID in RN) attribute (e.g., testID='login-submit-button')."
+  },
+  "media": {
+    "splash_background": {
+      "url": "https://images.unsplash.com/photo-1771448234263-ddb541f37d57?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA3MDR8MHwxfHNlYXJjaHwxfHxkYXJrJTIwcHVycGxlJTIwYWJzdHJhY3QlMjBiYWNrZ3JvdW5kfGVufDB8fHx8MTc3ODEwMjIxN3ww&ixlib=rb-4.1.0&q=85",
+      "description": "Abstract purple and black light streaks, used for cinematic ambient background"
+    },
+    "hero_banners": [
+      {
+        "url": "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1ODB8MHwxfHNlYXJjaHwyfHxzdHVkZW50cyUyMHN0dWR5aW5nfGVufDB8fHx8MTc3ODEwMjIxM3ww&ixlib=rb-4.1.0&q=85",
+        "description": "Happy diverse students studying together"
+      },
+      {
+        "url": "https://images.pexels.com/photos/9158769/pexels-photo-9158769.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "College students studying and taking notes in a library setting"
+      }
+    ],
+    "centre_placeholders": [
+      {
+        "url": "https://images.unsplash.com/photo-1674653760708-f521366e5cde?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTN8MHwxfHNlYXJjaHwzfHxtb2Rlcm4lMjBsaWJyYXJ5fGVufDB8fHx8MTc3ODEwMjIxNHww&ixlib=rb-4.1.0&q=85",
+        "description": "Modern library shelves"
+      },
+      {
+        "url": "https://images.pexels.com/photos/1837726/pexels-photo-1837726.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Contemporary library interior featuring white staircases and bookshelves"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1554896541-dff010081afe?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTN8MHwxfHNlYXJjaHwxfHxtb2Rlcm4lMjBsaWJyYXJ5fGVufDB8fHx8MTc3ODEwMjIxNHww&ixlib=rb-4.1.0&q=85",
+        "description": "People studying in comfortable library sofa"
+      }
+    ],
+    "avatars": [
+      {
+        "url": "https://images.unsplash.com/photo-1560250097-0b93528c311a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NjV8MHwxfHNlYXJjaHwxfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdHxlbnwwfHx8fDE3Nzc5ODYyODN8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Professional headshot man"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1573497019940-1c28c88b4f3e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NjV8MHwxfHNlYXJjaHwzfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdHxlbnwwfHx8fDE3Nzc5ODYyODN8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Professional headshot woman"
+      }
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Use standard React Native StyleSheet or NativeWind classes exactly as defined for colors, layout, and typography.",
+    "Implement glassmorphism using BlurView from expo-blur (preferred) or semi-transparent backgrounds with borders.",
+    "Ensure Playfair Display, DM Sans, and DM Mono fonts are loaded at the root level via expo-font.",
+    "For the Splash Screen, use a full-screen image background and reanimated views for floating ambient orbs.",
+    "Implement bottom tabs with a custom TabBar component that features a BlurView and highlighted active states using Violet.",
+    "Ensure testing IDs (testID='...') are present on every actionable element and form input."
+  ]
+}
