@@ -1,0 +1,90 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+const BASE = process.env.EXPO_PUBLIC_BACKEND_URL;
+const TOKEN_KEY = "lumiqo_token";
+
+export async function getToken(): Promise<string | null> {
+  return AsyncStorage.getItem(TOKEN_KEY);
+}
+export async function setToken(token: string | null) {
+  if (token) await AsyncStorage.setItem(TOKEN_KEY, token);
+  else await AsyncStorage.removeItem(TOKEN_KEY);
+}
+
+async function request<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await getToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch(`${BASE}/api${path}`, { ...init, headers });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const j = await res.json();
+      if (typeof j.detail === "string") msg = j.detail;
+      else if (Array.isArray(j.detail)) msg = j.detail.map((e: any) => e.msg || JSON.stringify(e)).join(", ");
+    } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export const api = {
+  // auth
+  login: (email: string, password: string) =>
+    request("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  register: (data: { email: string; password: string; name: string; role?: string }) =>
+    request("/auth/register", { method: "POST", body: JSON.stringify(data) }),
+  me: () => request("/auth/me"),
+  logout: () => request("/auth/logout", { method: "POST" }),
+
+  // centres
+  listCentres: (params: { class_level?: string; location?: string; q?: string } = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([_, v]) => v) as any
+    ).toString();
+    return request(`/centres${qs ? `?${qs}` : ""}`);
+  },
+  getCentre: (id: string) => request(`/centres/${id}`),
+  createCentre: (data: any) => request("/centres", { method: "POST", body: JSON.stringify(data) }),
+  updateCentre: (id: string, data: any) =>
+    request(`/centres/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  setCentreStatus: (id: string, status: string) =>
+    request(`/centres/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  deleteCentre: (id: string) => request(`/centres/${id}`, { method: "DELETE" }),
+  myCentre: () => request("/centres/mine/owned"),
+
+  // bookings
+  createBooking: (data: any) => request("/bookings", { method: "POST", body: JSON.stringify(data) }),
+  myBookings: () => request("/bookings/mine"),
+  centreBookings: (centreId: string) => request(`/bookings/centre/${centreId}`),
+  allBookings: () => request("/bookings"),
+  setBookingStatus: (id: string, status: string) =>
+    request(`/bookings/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+
+  // reviews
+  createReview: (data: any) => request("/reviews", { method: "POST", body: JSON.stringify(data) }),
+  centreReviews: (id: string) => request(`/reviews/centre/${id}`),
+
+  // notifications
+  notifications: () => request("/notifications"),
+  markAllRead: () => request("/notifications/read-all", { method: "POST" }),
+
+  // master
+  locations: () => request("/locations"),
+  addLocation: (name: string) => request("/locations", { method: "POST", body: JSON.stringify({ name }) }),
+  removeLocation: (id: string) => request(`/locations/${id}`, { method: "DELETE" }),
+  subjects: () => request("/subjects"),
+  addSubject: (name: string) => request("/subjects", { method: "POST", body: JSON.stringify({ name }) }),
+  removeSubject: (id: string) => request(`/subjects/${id}`, { method: "DELETE" }),
+
+  // analytics
+  platformAnalytics: () => request("/analytics/platform"),
+  centreAnalytics: () => request("/analytics/centre"),
+
+  // ai
+  recommendations: (data: { class_level?: string; subjects?: string[]; location?: string }) =>
+    request("/recommendations", { method: "POST", body: JSON.stringify(data) }),
+};

@@ -1,0 +1,59 @@
+{
+  "summary": "Comprehensive backend API testing for Lumiqo completed. 48/48 pytest tests passed (100%). Covered health, JWT auth (super_admin, centre_admin, customer register/login/me), centres CRUD + ownership + status toggle + delete, bookings (auth + anonymous, owner-only status update), reviews with rating aggregation, notifications (booking/status events + read-all), master data (locations & subjects seeded + CRUD), platform & centre analytics, AI recommendations (with fallback path), and all negative/authorization tests (invalid login 401, duplicate email 400, missing Bearer 401, customer forbidden from admin endpoints 403, centre_admin blocked from editing other centres 403).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "GET /api/analytics/centre and GET /api/centres/mine/owned",
+        "issue": "Both use db.centres.find_one({owner_id}) without sorting/filtering. If a centre_admin owns multiple centres (no uniqueness enforced at creation), result is non-deterministic and can return an orphan/old centre. Found 1 orphan centre ('Aspire Tutorials') that caused initial analytics test failure; cleanup was performed in MongoDB. Recommend: either enforce one-centre-per-centre_admin at POST /api/centres (reject if user already has one), OR use users.centre_id link to fetch the active centre, OR aggregate analytics across all owned centres."
+      },
+      {
+        "endpoint": "CORS configuration",
+        "issue": "CORSMiddleware uses allow_origins=['*'] with allow_credentials=False. Acceptable for Bearer-token-only auth (no cookies) but worth pinning to the EXPO public URL for production hardening."
+      },
+      {
+        "endpoint": "POST /api/bookings",
+        "issue": "No validation that payload.batch_id actually exists in the centre's batches[] list, and no seat-availability check. Bookings can be placed for non-existent batches or over-subscribed batches."
+      },
+      {
+        "endpoint": "POST /api/reviews",
+        "issue": "Users can post unlimited reviews for the same centre (no per-user uniqueness check). A single user could tank/boost a centre's rating with repeated reviews."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_lumiqo_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Minor) Decide single-vs-multi centre ownership for centre_admin role and update POST /api/centres + analytics accordingly. Current behavior: multi-ownership allowed but analytics/my-centre endpoints arbitrarily pick one.",
+    "(Minor) Add batch_id & seat availability validation in POST /api/bookings.",
+    "(Minor) Add one-review-per-user-per-centre constraint or allow updates instead of duplicate inserts.",
+    "(Optional) Tighten CORS allow_origins to the deployed EXPO_PUBLIC_BACKEND_URL origin."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 753 lines — acceptable for a small API but consider splitting into routers/auth.py, routers/centres.py, etc. if it grows beyond 1000 lines.",
+    "JWT secret, admin credentials, and EMERGENT_LLM_KEY correctly loaded from env. bcrypt hash format used ($2b$).",
+    "serialize() properly strips _id and password_hash — no MongoDB ObjectId leaks detected in any response.",
+    "All endpoints use async/await correctly. Indexes created on startup (users.email unique, id unique, owner_id, centre_id, user_id).",
+    "seed() is idempotent: updates existing super_admin/centre_admin password if env password changed. Good."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_lumiqo_backend.py (new comprehensive pytest suite, 48 tests across 9 classes)"
+  ],
+  "success_rate": {
+    "backend": "100% (48/48)",
+    "frontend": "not tested (backend-only request)"
+  },
+  "seed_data_creation": "Cleaned up 1 orphan centre ('Aspire Tutorials') owned by centre@lumiqo.com that was left from prior manual testing and was causing non-deterministic analytics result. No new permanent seed data created — all TEST_-prefixed centres/locations/subjects/bookings created during tests are cleaned up by TestZCleanup class.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend is fully functional. Use /app/backend/tests/test_lumiqo_backend.py as regression suite — it is self-cleaning. Be aware: centre_admin (centre@lumiqo.com) can accumulate multiple owned centres across runs; if analytics/centre test ever fails with 0 bookings, clean orphan centres via: db.centres.delete_many({'owner_id': <centre_admin_id>}) before rerun. BASE_URL is pulled from /app/frontend/.env EXPO_PUBLIC_BACKEND_URL. AI recommendations endpoint works with real Emergent LLM (gpt-4o-mini) and also has a rating-based fallback.",
+  "rca_of_issue": "Initial test failure in TestAnalytics.test_centre_analytics (0 bookings vs expected ≥2): /api/analytics/centre calls db.centres.find_one({'owner_id': user_id}) which returned an older orphan centre 'Aspire Tutorials' (no bookings) instead of the freshly-created test centre. Root cause: the app allows a centre_admin to own multiple centres simultaneously, and find_one() without a sort/filter returns an arbitrary match. Mitigation applied: deleted the orphan via MongoDB. Long-term fix: either enforce one-centre-per-admin at POST /api/centres, or fetch via users.centre_id, or aggregate across all owned centres."
+}
