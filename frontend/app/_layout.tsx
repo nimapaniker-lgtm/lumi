@@ -41,7 +41,8 @@ function AuthGate() {
 }
 
 export default function RootLayout() {
-  const [loaded] = useFonts({
+  // Load fonts in background — don't block render. Falls back to system fonts gracefully.
+  useFonts({
     PlayfairDisplay_400Regular,
     PlayfairDisplay_700Bold,
     DMSans_400Regular,
@@ -49,18 +50,6 @@ export default function RootLayout() {
     DMSans_700Bold,
     DMMono_500Medium,
   });
-  const [fontTimeout, setFontTimeout] = React.useState(false);
-  React.useEffect(() => {
-    const t = setTimeout(() => setFontTimeout(true), 1500);
-    return () => clearTimeout(t);
-  }, []);
-  if (!loaded && !fontTimeout) {
-    return (
-      <View style={styles.splash}>
-        <ActivityIndicator color={colors.violet} size="large" />
-      </View>
-    );
-  }
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.navy }}>
       <SafeAreaProvider>
