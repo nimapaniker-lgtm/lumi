@@ -87,4 +87,21 @@ export const api = {
   // ai
   recommendations: (data: { class_level?: string; subjects?: string[]; location?: string }) =>
     request("/recommendations", { method: "POST", body: JSON.stringify(data) }),
+
+  // students / attendance / fees (centre admin)
+  listStudents: () => request("/students"),
+  addStudent: (data: any) => request("/students", { method: "POST", body: JSON.stringify(data) }),
+  removeStudent: (id: string) => request(`/students/${id}`, { method: "DELETE" }),
+  getAttendance: (date: string) => request(`/attendance?date=${date}`),
+  markAttendance: (student_id: string, date: string, present: boolean) =>
+    request("/attendance", { method: "POST", body: JSON.stringify({ student_id, date, present }) }),
+  getFees: (month: string) => request(`/fees?month=${month}`),
+  markFees: (student_id: string, month: string, paid: boolean, amount?: number) =>
+    request("/fees", { method: "POST", body: JSON.stringify({ student_id, month, paid, amount }) }),
+
+  // super admin: centre admin credentials management
+  listCentreAdmins: () => request("/admin/centre-admins"),
+  createCentreAdmin: (data: { email: string; password: string; name: string; centre_id: string }) =>
+    request("/admin/centre-admins", { method: "POST", body: JSON.stringify(data) }),
+  removeCentreAdmin: (id: string) => request(`/admin/centre-admins/${id}`, { method: "DELETE" }),
 };

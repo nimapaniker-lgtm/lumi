@@ -114,6 +114,36 @@ class RegisterIn(BaseModel):
     role: Optional[RoleType] = "customer"
 
 
+class CreateCentreAdminIn(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+    centre_id: str
+
+
+class StudentIn(BaseModel):
+    name: str
+    contact: str = ""
+    parent_email: Optional[str] = ""
+    class_level: str = ""
+    subject: str = ""
+    batch_id: str = ""
+    fee_amount: float = 0
+
+
+class AttendanceIn(BaseModel):
+    student_id: str
+    date: str  # YYYY-MM-DD
+    present: bool
+
+
+class FeesIn(BaseModel):
+    student_id: str
+    month: str  # YYYY-MM
+    paid: bool
+    amount: Optional[float] = 0
+
+
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
@@ -188,8 +218,9 @@ async def register(payload: RegisterIn):
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already registered")
     role = payload.role or "customer"
-    if role == "super_admin":
-        raise HTTPException(status_code=403, detail="Cannot register as super admin")
+    # Only customers can self-register. Super admin is seeded; centre_admin is created by super admin.
+    if role != "customer":
+        raise HTTPException(status_code=403, detail="Only customer accounts can self-register. Centre admin accounts are created by Super Admin.")
     user_id = str(uuid.uuid4())
     user = {
         "id": user_id,
@@ -264,18 +295,22 @@ async def get_centre(centre_id: str):
 
 @api.post("/centres")
 async def create_centre(payload: CentreIn, user: dict = Depends(require_roles("super_admin", "centre_admin"))):
+    # one-centre-per-centre_admin enforcement
+    if user["role"] == "centre_admin":
+        existing = await db.centres.find_one({"owner_id": user["id"]})
+        if existing:
+            raise HTTPException(status_code=400, detail="You already own a centre. Edit your existing centre instead.")
     centre_id = str(uuid.uuid4())
     doc = payload.model_dump()
     doc.update({
         "id": centre_id,
-        "owner_id": user["id"],
+        "owner_id": user["id"] if user["role"] == "centre_admin" else None,
         "status": "active",
         "rating": 4.7,
         "review_count": 0,
         "created_at": now_utc(),
     })
     await db.centres.insert_one(doc)
-    # if centre_admin and no centre yet, link
     if user["role"] == "centre_admin":
         await db.users.update_one({"id": user["id"]}, {"$set": {"centre_id": centre_id}})
     return serialize(doc)
@@ -430,21 +465,29 @@ async def create_review(payload: ReviewIn, user: dict = Depends(get_current_user
     centre = await db.centres.find_one({"id": payload.centre_id})
     if not centre:
         raise HTTPException(status_code=404, detail="Centre not found")
-    review_id = str(uuid.uuid4())
-    doc = payload.model_dump()
-    doc.update({
-        "id": review_id,
-        "user_id": user["id"],
-        "user_name": user.get("name", "User"),
-        "created_at": now_utc(),
-    })
-    await db.reviews.insert_one(doc)
-    # update centre rating + review_count
+    # Prevent duplicate review by same user on same centre
+    existing = await db.reviews.find_one({"centre_id": payload.centre_id, "user_id": user["id"]})
+    if existing:
+        await db.reviews.update_one(
+            {"id": existing["id"]},
+            {"$set": {"rating": payload.rating, "comment": payload.comment, "photos": payload.photos, "updated_at": now_utc()}},
+        )
+        review_id = existing["id"]
+    else:
+        review_id = str(uuid.uuid4())
+        doc = payload.model_dump()
+        doc.update({
+            "id": review_id,
+            "user_id": user["id"],
+            "user_name": user.get("name", "User"),
+            "created_at": now_utc(),
+        })
+        await db.reviews.insert_one(doc)
     cursor = db.reviews.find({"centre_id": payload.centre_id}, {"rating": 1, "_id": 0})
     ratings = [r["rating"] async for r in cursor]
     avg = round(sum(ratings) / len(ratings), 1) if ratings else 5.0
     await db.centres.update_one({"id": payload.centre_id}, {"$set": {"rating": avg, "review_count": len(ratings)}})
-    return serialize(doc)
+    return {"id": review_id, "ok": True}
 
 
 @api.get("/reviews/centre/{centre_id}")
@@ -675,6 +718,155 @@ async def root():
     return {"app": "Lumiqo", "ok": True}
 
 
+# ----------------------------- CENTRE ADMIN MGMT (Super Admin only) ----------
+@api.post("/admin/centre-admins")
+async def create_centre_admin(payload: CreateCentreAdminIn, user: dict = Depends(require_roles("super_admin"))):
+    centre = await db.centres.find_one({"id": payload.centre_id})
+    if not centre:
+        raise HTTPException(status_code=404, detail="Centre not found")
+    email = payload.email.lower().strip()
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(status_code=400, detail="Email already in use")
+    # If centre already has an owner, reject
+    if centre.get("owner_id"):
+        raise HTTPException(status_code=400, detail="Centre already has an admin")
+    user_id = str(uuid.uuid4())
+    await db.users.insert_one({
+        "id": user_id,
+        "email": email,
+        "name": payload.name.strip(),
+        "role": "centre_admin",
+        "password_hash": hash_password(payload.password),
+        "centre_id": payload.centre_id,
+        "created_at": now_utc(),
+    })
+    await db.centres.update_one({"id": payload.centre_id}, {"$set": {"owner_id": user_id}})
+    return {"id": user_id, "email": email, "name": payload.name, "centre_id": payload.centre_id}
+
+
+@api.get("/admin/centre-admins")
+async def list_centre_admins(user: dict = Depends(require_roles("super_admin"))):
+    docs = await db.users.find({"role": "centre_admin"}, {"_id": 0, "password_hash": 0}).to_list(500)
+    # attach centre name
+    for d in docs:
+        if d.get("centre_id"):
+            c = await db.centres.find_one({"id": d["centre_id"]}, {"_id": 0, "name": 1})
+            d["centre_name"] = c.get("name") if c else None
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+@api.delete("/admin/centre-admins/{uid}")
+async def delete_centre_admin(uid: str, user: dict = Depends(require_roles("super_admin"))):
+    target = await db.users.find_one({"id": uid, "role": "centre_admin"})
+    if not target:
+        raise HTTPException(status_code=404, detail="Not found")
+    if target.get("centre_id"):
+        await db.centres.update_one({"id": target["centre_id"]}, {"$set": {"owner_id": None}})
+    await db.users.delete_one({"id": uid})
+    return {"ok": True}
+
+
+# ----------------------------- STUDENTS (Centre roster) ----------------------
+async def _resolve_centre_for_admin(user: dict) -> dict:
+    if user["role"] == "super_admin":
+        return None  # super admin can address any centre via path
+    centre = await db.centres.find_one({"owner_id": user["id"]})
+    if not centre:
+        raise HTTPException(status_code=400, detail="No centre linked to this admin")
+    return centre
+
+
+@api.post("/students")
+async def add_student(payload: StudentIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    sid = str(uuid.uuid4())
+    doc = payload.model_dump()
+    doc.update({"id": sid, "centre_id": centre["id"], "created_at": now_utc()})
+    await db.students.insert_one(doc)
+    return serialize(doc)
+
+
+@api.get("/students")
+async def list_students(user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    docs = await db.students.find({"centre_id": centre["id"]}, {"_id": 0}).sort("name", 1).to_list(500)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+@api.delete("/students/{sid}")
+async def remove_student(sid: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    res = await db.students.delete_one({"id": sid, "centre_id": centre["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    await db.attendance.delete_many({"student_id": sid})
+    await db.fees.delete_many({"student_id": sid})
+    return {"ok": True}
+
+
+# ----------------------------- ATTENDANCE ------------------------------------
+@api.post("/attendance")
+async def mark_attendance(payload: AttendanceIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    student = await db.students.find_one({"id": payload.student_id, "centre_id": centre["id"]})
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not in your centre")
+    await db.attendance.update_one(
+        {"student_id": payload.student_id, "date": payload.date},
+        {"$set": {
+            "student_id": payload.student_id,
+            "centre_id": centre["id"],
+            "date": payload.date,
+            "present": payload.present,
+            "marked_at": now_utc(),
+        }},
+        upsert=True,
+    )
+    return {"ok": True, "present": payload.present}
+
+
+@api.get("/attendance")
+async def get_attendance(date: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    docs = await db.attendance.find({"centre_id": centre["id"], "date": date}, {"_id": 0}).to_list(500)
+    return {s["student_id"]: s["present"] for s in docs}
+
+
+# ----------------------------- FEES ------------------------------------------
+@api.post("/fees")
+async def mark_fees(payload: FeesIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    student = await db.students.find_one({"id": payload.student_id, "centre_id": centre["id"]})
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not in your centre")
+    amount = payload.amount or student.get("fee_amount", 0)
+    await db.fees.update_one(
+        {"student_id": payload.student_id, "month": payload.month},
+        {"$set": {
+            "student_id": payload.student_id,
+            "centre_id": centre["id"],
+            "month": payload.month,
+            "paid": payload.paid,
+            "amount": amount,
+            "marked_at": now_utc(),
+        }},
+        upsert=True,
+    )
+    return {"ok": True, "paid": payload.paid}
+
+
+@api.get("/fees")
+async def get_fees(month: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    docs = await db.fees.find({"centre_id": centre["id"], "month": month}, {"_id": 0}).to_list(500)
+    return {s["student_id"]: {"paid": s["paid"], "amount": s.get("amount", 0)} for s in docs}
+
+
 # ----------------------------- Startup ---------------------------------------
 async def seed():
     # indexes
@@ -687,6 +879,9 @@ async def seed():
     await db.bookings.create_index("user_id")
     await db.reviews.create_index("centre_id")
     await db.notifications.create_index("user_id")
+    await db.students.create_index("centre_id")
+    await db.attendance.create_index([("student_id", 1), ("date", 1)], unique=True)
+    await db.fees.create_index([("student_id", 1), ("month", 1)], unique=True)
 
     sa_email = os.environ["SUPER_ADMIN_EMAIL"].lower()
     sa_pass = os.environ["SUPER_ADMIN_PASSWORD"]

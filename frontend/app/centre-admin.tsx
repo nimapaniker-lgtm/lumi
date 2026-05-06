@@ -4,13 +4,14 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import * as Haptics from "expo-haptics";
 import { api } from "../src/api";
 import { useAuth } from "../src/auth";
 import { Field } from "../src/Field";
 import { Button } from "../src/Button";
 import { colors, fontFamily, CLASSES } from "../src/theme";
 
-type Tab = "overview" | "profile" | "appointments" | "analytics";
+type Tab = "overview" | "profile" | "appointments" | "students" | "attendance" | "fees" | "analytics";
 
 export default function CentreAdmin() {
   const router = useRouter();
@@ -68,6 +69,9 @@ export default function CentreAdmin() {
         <TopTab id="overview" tab={tab} setTab={setTab} icon="grid-outline" label="Overview" />
         <TopTab id="profile" tab={tab} setTab={setTab} icon="business-outline" label={centre ? "Profile" : "Create"} />
         <TopTab id="appointments" tab={tab} setTab={setTab} icon="calendar-outline" label="Appointments" />
+        <TopTab id="students" tab={tab} setTab={setTab} icon="people-outline" label="Students" />
+        <TopTab id="attendance" tab={tab} setTab={setTab} icon="checkmark-done-outline" label="Attendance" />
+        <TopTab id="fees" tab={tab} setTab={setTab} icon="cash-outline" label="Fees" />
         <TopTab id="analytics" tab={tab} setTab={setTab} icon="bar-chart-outline" label="Analytics" />
       </ScrollView>
 
@@ -79,6 +83,9 @@ export default function CentreAdmin() {
           {tab === "overview" && <Overview centre={centre} bookings={bookings} analytics={analytics} onCreate={() => setTab("profile")} />}
           {tab === "profile" && <ProfileEditor centre={centre} onSaved={(c) => { setCentre(c); load(); }} />}
           {tab === "appointments" && <Appointments bookings={bookings} reload={load} centreId={centre?.id} />}
+          {tab === "students" && <StudentsTab centreId={centre?.id} />}
+          {tab === "attendance" && <AttendanceTab centreId={centre?.id} />}
+          {tab === "fees" && <FeesTab centreId={centre?.id} />}
           {tab === "analytics" && <Analytics analytics={analytics} />}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -319,6 +326,233 @@ function Analytics({ analytics }: any) {
   );
 }
 
+function StudentsTab({ centreId }: any) {
+  const [students, setStudents] = useState<any[]>([]);
+  const [name, setName] = useState("");
+  const [contact, setContact] = useState("");
+  const [classLevel, setClassLevel] = useState("");
+  const [subject, setSubject] = useState("");
+  const [feeAmount, setFeeAmount] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async () => {
+    if (!centreId) return;
+    try { setStudents(await api.listStudents() as any); } catch {}
+  };
+  useEffect(() => { load(); }, [centreId]);
+
+  const add = async () => {
+    if (!name.trim()) { setErr("Name is required"); return; }
+    setBusy(true); setErr("");
+    try {
+      await api.addStudent({
+        name: name.trim(), contact: contact.trim(), class_level: classLevel.trim(),
+        subject: subject.trim(), fee_amount: parseFloat(feeAmount) || 0,
+      });
+      setName(""); setContact(""); setClassLevel(""); setSubject(""); setFeeAmount("");
+      load();
+    } catch (e: any) { setErr(e.message || "Failed"); }
+    finally { setBusy(false); }
+  };
+
+  const remove = (s: any) => {
+    Alert.alert("Remove student?", `Delete ${s.name} and all their attendance/fees records?`, [
+      { text: "Cancel" },
+      { text: "Delete", style: "destructive", onPress: async () => { await api.removeStudent(s.id); load(); } },
+    ]);
+  };
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Add Student</Text>
+      <Field label="Name *" testID="st-name" value={name} onChangeText={setName} />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Field label="Contact" testID="st-contact" value={contact} onChangeText={setContact} keyboardType="phone-pad" /></View>
+        <View style={{ flex: 1 }}><Field label="Class" testID="st-class" value={classLevel} onChangeText={setClassLevel} placeholder="10th Std" /></View>
+      </View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Field label="Subject" testID="st-subject" value={subject} onChangeText={setSubject} placeholder="Math" /></View>
+        <View style={{ flex: 1 }}><Field label="Monthly Fee (₹)" testID="st-fee" value={feeAmount} onChangeText={setFeeAmount} keyboardType="numeric" /></View>
+      </View>
+      {err ? <Text style={{ color: colors.red, marginBottom: 8 }}>{err}</Text> : null}
+      <Button title="Add Student" onPress={add} loading={busy} variant="gold" testID="st-add" />
+
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Roster ({students.length})</Text>
+      {students.map((s) => (
+        <View key={s.id} style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName}>{s.name}</Text>
+            <Text style={styles.rowSub}>{[s.class_level, s.subject].filter(Boolean).join(" • ") || "—"}</Text>
+            {(s.contact || s.fee_amount) ? <Text style={styles.rowSub}>{s.contact} {s.fee_amount ? `• ₹${s.fee_amount}/mo` : ""}</Text> : null}
+          </View>
+          <TouchableOpacity onPress={() => remove(s)} style={{ padding: 6 }} testID={`st-del-${s.id}`}>
+            <Ionicons name="trash" size={16} color={colors.red} />
+          </TouchableOpacity>
+        </View>
+      ))}
+      {students.length === 0 && <Text style={{ color: colors.muted2 }}>No students added yet.</Text>}
+    </View>
+  );
+}
+
+function AttendanceTab({ centreId }: any) {
+  const [students, setStudents] = useState<any[]>([]);
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [status, setStatus] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+
+  const load = useCallback(async () => {
+    if (!centreId) return;
+    try {
+      const [stu, att] = await Promise.all([api.listStudents(), api.getAttendance(date)]);
+      setStudents(stu as any);
+      setStatus(att as any);
+    } catch {}
+  }, [centreId, date]);
+  useEffect(() => { load(); }, [load]);
+
+  const toggle = async (sid: string) => {
+    const next = !status[sid];
+    setBusy((b) => ({ ...b, [sid]: true }));
+    setStatus((s) => ({ ...s, [sid]: next }));
+    Haptics.selectionAsync().catch(() => {});
+    try {
+      await api.markAttendance(sid, date, next);
+    } catch {
+      setStatus((s) => ({ ...s, [sid]: !next }));
+    } finally {
+      setBusy((b) => ({ ...b, [sid]: false }));
+    }
+  };
+
+  const presentCount = students.filter((s) => status[s.id]).length;
+  const today = new Date().toISOString().slice(0, 10);
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Attendance</Text>
+      <View style={styles.dateBar}>
+        <Field testID="att-date" value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" />
+        <TouchableOpacity onPress={() => setDate(today)} style={styles.todayChip} testID="att-today">
+          <Ionicons name="today" size={14} color={colors.gold} />
+          <Text style={{ color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 11 }}>Today</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={styles.summaryRow}>
+        <View style={[styles.summaryPill, { backgroundColor: "rgba(29,158,117,0.15)" }]}>
+          <Text style={[styles.summaryNum, { color: colors.green }]}>{presentCount}</Text>
+          <Text style={styles.summaryLbl}>Present</Text>
+        </View>
+        <View style={[styles.summaryPill, { backgroundColor: "rgba(224,92,92,0.15)" }]}>
+          <Text style={[styles.summaryNum, { color: colors.red }]}>{students.length - presentCount}</Text>
+          <Text style={styles.summaryLbl}>Absent</Text>
+        </View>
+        <View style={[styles.summaryPill, { backgroundColor: "rgba(124,92,252,0.15)" }]}>
+          <Text style={[styles.summaryNum, { color: colors.violetL }]}>{students.length}</Text>
+          <Text style={styles.summaryLbl}>Total</Text>
+        </View>
+      </View>
+
+      {students.map((s) => {
+        const present = !!status[s.id];
+        return (
+          <TouchableOpacity key={s.id} onPress={() => toggle(s.id)} activeOpacity={0.7} style={[styles.row, present && { borderColor: colors.green }]} testID={`att-${s.id}`}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowName}>{s.name}</Text>
+              <Text style={styles.rowSub}>{[s.class_level, s.subject].filter(Boolean).join(" • ")}</Text>
+            </View>
+            <View style={[styles.checkBox, present && { backgroundColor: colors.green, borderColor: colors.green }]}>
+              {present && <Ionicons name="checkmark" size={18} color={colors.ivory} />}
+            </View>
+          </TouchableOpacity>
+        );
+      })}
+      {students.length === 0 && <Text style={{ color: colors.muted2 }}>Add students first to mark attendance.</Text>}
+    </View>
+  );
+}
+
+function FeesTab({ centreId }: any) {
+  const [students, setStudents] = useState<any[]>([]);
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [paidMap, setPaidMap] = useState<Record<string, { paid: boolean; amount: number }>>({});
+
+  const load = useCallback(async () => {
+    if (!centreId) return;
+    try {
+      const [stu, fee] = await Promise.all([api.listStudents(), api.getFees(month)]);
+      setStudents(stu as any);
+      setPaidMap(fee as any);
+    } catch {}
+  }, [centreId, month]);
+  useEffect(() => { load(); }, [load]);
+
+  const toggle = async (s: any) => {
+    const cur = paidMap[s.id];
+    const next = !(cur?.paid);
+    setPaidMap((p) => ({ ...p, [s.id]: { paid: next, amount: cur?.amount || s.fee_amount || 0 } }));
+    Haptics.notificationAsync(next ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning).catch(() => {});
+    try {
+      await api.markFees(s.id, month, next, s.fee_amount || 0);
+    } catch {
+      setPaidMap((p) => ({ ...p, [s.id]: { paid: !next, amount: cur?.amount || s.fee_amount || 0 } }));
+    }
+  };
+
+  const paidCount = Object.values(paidMap).filter((v) => v.paid).length;
+  const totalPaid = students.reduce((sum, s) => sum + (paidMap[s.id]?.paid ? (s.fee_amount || 0) : 0), 0);
+  const totalDue = students.reduce((sum, s) => sum + (s.fee_amount || 0), 0);
+  const thisMonth = new Date().toISOString().slice(0, 7);
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Fees Tracker</Text>
+      <View style={styles.dateBar}>
+        <Field testID="fee-month" value={month} onChangeText={setMonth} placeholder="YYYY-MM" />
+        <TouchableOpacity onPress={() => setMonth(thisMonth)} style={styles.todayChip} testID="fee-this-month">
+          <Ionicons name="calendar" size={14} color={colors.gold} />
+          <Text style={{ color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 11 }}>This Month</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={styles.summaryRow}>
+        <View style={[styles.summaryPill, { backgroundColor: "rgba(29,158,117,0.15)" }]}>
+          <Text style={[styles.summaryNum, { color: colors.green }]}>₹{totalPaid.toLocaleString()}</Text>
+          <Text style={styles.summaryLbl}>Collected</Text>
+        </View>
+        <View style={[styles.summaryPill, { backgroundColor: "rgba(232,136,58,0.15)" }]}>
+          <Text style={[styles.summaryNum, { color: colors.orange }]}>₹{(totalDue - totalPaid).toLocaleString()}</Text>
+          <Text style={styles.summaryLbl}>Pending</Text>
+        </View>
+        <View style={[styles.summaryPill, { backgroundColor: "rgba(212,168,67,0.15)" }]}>
+          <Text style={[styles.summaryNum, { color: colors.gold }]}>{paidCount}/{students.length}</Text>
+          <Text style={styles.summaryLbl}>Paid</Text>
+        </View>
+      </View>
+
+      {students.map((s) => {
+        const paid = paidMap[s.id]?.paid;
+        return (
+          <TouchableOpacity key={s.id} onPress={() => toggle(s)} activeOpacity={0.7} style={[styles.row, paid && { borderColor: colors.gold }]} testID={`fee-${s.id}`}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowName}>{s.name}</Text>
+              <Text style={styles.rowSub}>{[s.class_level, s.subject].filter(Boolean).join(" • ")} • ₹{s.fee_amount || 0}/mo</Text>
+            </View>
+            <View style={[styles.feePill, paid ? { backgroundColor: colors.green } : { backgroundColor: "rgba(232,136,58,0.18)", borderWidth: 1, borderColor: colors.orange }]}>
+              <Ionicons name={paid ? "checkmark" : "time"} size={12} color={paid ? colors.ivory : colors.orange} />
+              <Text style={{ color: paid ? colors.ivory : colors.orange, fontFamily: fontFamily.sansBold, fontSize: 11 }}>{paid ? "Paid" : "Due"}</Text>
+            </View>
+          </TouchableOpacity>
+        );
+      })}
+      {students.length === 0 && <Text style={{ color: colors.muted2 }}>Add students first to track fees.</Text>}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.navy, gap: 8 },
   link: { color: colors.gold, fontFamily: fontFamily.sansBold, marginTop: 8 },
@@ -355,4 +589,12 @@ const styles = StyleSheet.create({
   bkBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, alignItems: "center" },
   barChart: { flexDirection: "row", alignItems: "flex-end", padding: 14, borderRadius: 14, backgroundColor: colors.navy2, borderWidth: 1, borderColor: colors.border, gap: 4, marginBottom: 14 },
   subjLine: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
+  dateBar: { flexDirection: "row", alignItems: "flex-end", gap: 8, marginBottom: 8 },
+  todayChip: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 14, borderRadius: 12, backgroundColor: "rgba(212,168,67,0.12)", borderWidth: 1, borderColor: colors.gold, marginBottom: 14 },
+  summaryRow: { flexDirection: "row", gap: 8, marginBottom: 16 },
+  summaryPill: { flex: 1, paddingHorizontal: 10, paddingVertical: 12, borderRadius: 12, alignItems: "center" },
+  summaryNum: { fontFamily: fontFamily.serif, fontSize: 18 },
+  summaryLbl: { fontFamily: fontFamily.mono, color: colors.muted, fontSize: 9, letterSpacing: 1.5, marginTop: 2, textTransform: "uppercase" },
+  checkBox: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: colors.muted, alignItems: "center", justifyContent: "center" },
+  feePill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
 });

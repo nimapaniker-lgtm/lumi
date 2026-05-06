@@ -1,0 +1,65 @@
+{
+  "summary": "Iteration 2 backend testing complete. 71/71 pytest tests PASS (100%). Extended the existing regression suite with 4 new test classes covering: (a) self-registration role lockdown (centre_admin & super_admin both 403, customer still 200), (b) one-centre-per-centre_admin enforcement on POST /api/centres, (c) Super-admin centre-admin management — POST/GET/DELETE /api/admin/centre-admins (auth matrix, 404 invalid centre, 400 duplicate email, 400 already-owned centre, login flow with new credentials, GET attaches centre_name, DELETE unlinks centre.owner_id), (d) Centre admin Students roster + Attendance + Fees CRUD with idempotent upserts, role gating (only centre_admin), cross-centre 404 isolation, scoped GETs by centre, and cascade delete of attendance+fees when a student is removed. (e) Reviews now upsert: a second review by same user-centre updates rating in place (no duplicate) and recomputes centre rating. No regressions in pre-existing 48 tests (auth, centres, bookings, notifications, locations/subjects, analytics, AI recommendations).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "POST /api/reviews",
+        "issue": "Response shape changed in iteration 2 from full review document to {id, ok}. Frontend code that depended on rating/user_id from this response must read it from GET /api/reviews/centre/{id} instead. Updated tests accordingly."
+      },
+      {
+        "endpoint": "POST /api/students, /api/attendance, /api/fees",
+        "issue": "These endpoints are gated only by role (centre_admin) and resolve the centre via owner_id lookup. If a centre_admin had multiple owned centres before the iteration-2 one-centre rule (unlikely now), _resolve_centre_for_admin would arbitrarily pick one. Acceptable given new enforcement, but defensively could use users.centre_id directly."
+      },
+      {
+        "endpoint": "POST /api/admin/centre-admins",
+        "issue": "Uses await db.users.insert_one without checking for unique-email race condition (race between find_one and insert_one). The users.email unique index protects integrity but a concurrent duplicate would surface as a 500 instead of a graceful 400. Low risk in practice."
+      },
+      {
+        "endpoint": "POST /api/attendance, /api/fees",
+        "issue": "No validation that the supplied date / month strings match YYYY-MM-DD / YYYY-MM regex. Bad strings are accepted and stored. Consider a Pydantic regex validator."
+      },
+      {
+        "endpoint": "DELETE /api/students/{sid}",
+        "issue": "Cascade deletes attendance + fees correctly, but does NOT delete bookings linked to that student (bookings model uses student_name not student_id, so this is consistent — just calling out that bookings and roster are intentionally decoupled)."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_lumiqo_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Frontend) Confirm review submission UI does not rely on the full review object in POST /api/reviews response — it must re-fetch via GET /api/reviews/centre/{id} or the centre detail endpoint to display the new rating/comment.",
+    "(Optional polish) Add Pydantic regex validation on AttendanceIn.date (YYYY-MM-DD) and FeesIn.month (YYYY-MM) to reject malformed inputs early.",
+    "(Optional) Catch DuplicateKeyError in POST /api/admin/centre-admins to return a clean 400 even under race conditions.",
+    "(Optional) Pin CORS allow_origins to EXPO_PUBLIC_BACKEND_URL for production hardening (carryover from iteration 1)."
+  ],
+  "critical_code_review_comments": [
+    "All new endpoints correctly use require_roles dependency; super_admin/customer cannot reach centre-admin-only endpoints (verified in tests).",
+    "Attendance and fees use proper compound unique indexes ((student_id, date) and (student_id, month)) created in seed(). Upsert semantics work correctly.",
+    "DELETE /api/admin/centre-admins/{uid} correctly resets centre.owner_id to None, allowing reassignment. Verified by login-now-fails + centre-now-unowned in test_delete_centre_admin_removes_user_and_unlinks_centre.",
+    "POST /api/reviews now upserts on (centre_id, user_id) — no duplicate reviews per user. Centre rating recomputed correctly on second submission (5 → 3, review_count stays at 1).",
+    "One-centre-per-centre_admin enforced at POST /api/centres with clear error 'You already own a centre.' 400. Resolves the iteration-1 concern about non-deterministic find_one({'owner_id'}).",
+    "RegisterIn role default is 'customer' but a Literal type allows the client to pass centre_admin/super_admin; server explicitly 403s these. Good defense-in-depth.",
+    "server.py is now 947 lines — getting close to the 700-line guideline. Consider splitting into routers/{auth,centres,bookings,reviews,admin,roster,analytics}.py before further growth."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_lumiqo_backend.py (extended with 4 new test classes — TestReviewUpsert, TestSingleCentrePerAdmin, TestCentreAdminMgmt, TestStudentsAttendanceFees — and updated TestReviews.test_create_review to match the new {id, ok} response shape; total 71 tests, all green)"
+  ],
+  "success_rate": {
+    "backend": "100% (71/71)",
+    "frontend": "not tested (backend-only request)"
+  },
+  "seed_data_creation": "Pre-test cleanup: removed any orphan centres owned by centre@lumiqo.com from prior manual testing and reset its centre_id to None; deleted any TEST_-prefixed leftover centres/users/students. All test data created during the run is removed by TestZCleanup (centres + their cascaded bookings/reviews + the dynamically-created centre_admin user).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend regression suite at /app/backend/tests/test_lumiqo_backend.py is self-cleaning and idempotent (71 tests). BASE_URL is read from /app/frontend/.env EXPO_PUBLIC_BACKEND_URL. The demo centre admin (centre@lumiqo.com) starts each run with NO centre — TestCentres creates one and TestZCleanup deletes it. The new dynamically-created centre admin (test_ca_*@example.com) is also fully cleaned up. If TestCentres.test_create_centre_as_centre_admin ever fails with 400 'You already own a centre', clean up via: db.centres.delete_many({'owner_id': <centre@lumiqo.com user id>}) before rerun. Iteration 2 changed POST /api/reviews response shape from full doc to {id, ok} — keep this in mind for any frontend integration tests.",
+  "rca_of_issue": "Initial run had 3 failures in TestReviews and TestReviewUpsert because POST /api/reviews now returns {id, ok} (not the full review doc) due to the new upsert logic added in iteration 2. RCA: contract change in server.py:490. Mitigation: updated TestReviews.test_create_review to assert ok==True, capture id, and verify rating/user_id by re-fetching via GET /api/reviews/centre/{id}. After fix all 71 tests pass."
+}

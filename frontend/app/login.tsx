@@ -27,14 +27,8 @@ export default function Login() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const useDemo = (kind: "super" | "centre") => {
-    if (kind === "super") {
-      setEmail("superadmin@lumiqo.com"); setPassword("lumiqo2025");
-      setAdminTab("super_admin");
-    } else {
-      setEmail("centre@lumiqo.com"); setPassword("centre2025");
-      setAdminTab("centre_admin");
-    }
+  const useDemo = () => {
+    setEmail("centre@lumiqo.com"); setPassword("centre2025");
   };
 
   const submit = async () => {
@@ -47,10 +41,9 @@ export default function Login() {
         else if (u.role === "centre_admin") router.replace("/centre-admin");
         else router.replace("/(customer)/browse");
       } else {
-        const role = adminTab === "centre_admin" ? "centre_admin" : "customer";
-        const u = await signUp({ email: email.trim(), password, name: name.trim() || email.split("@")[0], role });
-        if (u.role === "centre_admin") router.replace("/centre-admin");
-        else router.replace("/(customer)/browse");
+        // Only customer can self-register
+        const u = await signUp({ email: email.trim(), password, name: name.trim() || email.split("@")[0], role: "customer" });
+        router.replace("/(customer)/browse");
       }
     } catch (e: any) {
       setError(e.message || "Something went wrong");
@@ -90,9 +83,9 @@ export default function Login() {
           </View>
 
           {mode === "register" ? (
-            <View style={styles.roleTabs}>
-              <RoleTab label="Customer" active={adminTab === "customer"} onPress={() => setAdminTab("customer")} testID="role-customer" />
-              <RoleTab label="Centre Admin" active={adminTab === "centre_admin"} onPress={() => setAdminTab("centre_admin")} testID="role-centre-admin" />
+            <View style={styles.noteBox}>
+              <Ionicons name="information-circle-outline" size={14} color={colors.gold} />
+              <Text style={styles.noteTxt}>Sign up creates a Customer account. Centre Admins receive credentials from the Super Admin.</Text>
             </View>
           ) : null}
 
@@ -109,17 +102,11 @@ export default function Login() {
 
             {mode === "login" && (
               <View style={styles.demoBox}>
-                <Text style={styles.demoTitle}>Try Demo</Text>
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <TouchableOpacity testID="demo-super" onPress={() => useDemo("super")} style={styles.demoBtn}>
-                    <Ionicons name="shield-checkmark" size={14} color={colors.gold} />
-                    <Text style={styles.demoBtnTxt}>Super Admin</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity testID="demo-centre" onPress={() => useDemo("centre")} style={styles.demoBtn}>
-                    <Ionicons name="business" size={14} color={colors.violetL} />
-                    <Text style={styles.demoBtnTxt}>Centre Admin</Text>
-                  </TouchableOpacity>
-                </View>
+                <Text style={styles.demoTitle}>Quick Centre Admin Demo</Text>
+                <TouchableOpacity testID="demo-centre" onPress={useDemo} style={styles.demoBtn}>
+                  <Ionicons name="business" size={14} color={colors.violetL} />
+                  <Text style={styles.demoBtnTxt}>Fill demo centre admin</Text>
+                </TouchableOpacity>
               </View>
             )}
           </View>
@@ -173,7 +160,9 @@ const styles = StyleSheet.create({
   errTxt: { color: colors.red, fontFamily: fontFamily.sans, fontSize: 13, marginBottom: 8, textAlign: "center" },
   demoBox: { marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.border },
   demoTitle: { fontFamily: fontFamily.mono, fontSize: 10, color: colors.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8 },
-  demoBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 8, backgroundColor: colors.navy3, borderRadius: 10, borderWidth: 1, borderColor: colors.border },
+  demoBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 10, backgroundColor: colors.navy3, borderRadius: 10, borderWidth: 1, borderColor: colors.border },
   demoBtnTxt: { color: colors.lavender, fontFamily: fontFamily.sansMed, fontSize: 12 },
+  noteBox: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderRadius: 12, backgroundColor: "rgba(212,168,67,0.08)", borderWidth: 1, borderColor: "rgba(212,168,67,0.25)", marginBottom: 14 },
+  noteTxt: { color: colors.lavender, fontFamily: fontFamily.sans, fontSize: 11, flex: 1, lineHeight: 16 },
   browse: { color: colors.lavender, fontFamily: fontFamily.sansMed, fontSize: 14 },
 });

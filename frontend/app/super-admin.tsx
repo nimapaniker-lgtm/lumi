@@ -9,7 +9,7 @@ import { Field } from "../src/Field";
 import { Button } from "../src/Button";
 import { colors, fontFamily, CLASSES } from "../src/theme";
 
-type Tab = "overview" | "centres" | "bookings" | "masters";
+type Tab = "overview" | "centres" | "admins" | "bookings" | "masters";
 
 export default function SuperAdmin() {
   const router = useRouter();
@@ -21,20 +21,23 @@ export default function SuperAdmin() {
   const [bookings, setBookings] = useState<any[]>([]);
   const [locations, setLocations] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
+  const [centreAdmins, setCentreAdmins] = useState<any[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [s, c, b, l, sj] = await Promise.all([
+      const [s, c, b, l, sj, ca] = await Promise.all([
         api.platformAnalytics().catch(() => null),
         api.listCentres(),
         api.allBookings().catch(() => []),
         api.locations(),
         api.subjects(),
+        api.listCentreAdmins().catch(() => []),
       ]);
       setStats(s); setCentres(c as any); setBookings(b as any);
       setLocations(l as any); setSubjects(sj as any);
+      setCentreAdmins(ca as any);
     } catch {}
     setRefreshing(false);
   }, []);
@@ -68,6 +71,7 @@ export default function SuperAdmin() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
         <TopTab id="overview" tab={tab} setTab={setTab} icon="grid-outline" label="Overview" />
         <TopTab id="centres" tab={tab} setTab={setTab} icon="business-outline" label={`Centres (${centres.length})`} />
+        <TopTab id="admins" tab={tab} setTab={setTab} icon="key-outline" label={`Admins (${centreAdmins.length})`} />
         <TopTab id="bookings" tab={tab} setTab={setTab} icon="calendar-outline" label={`Bookings (${bookings.length})`} />
         <TopTab id="masters" tab={tab} setTab={setTab} icon="library-outline" label="Masters" />
       </ScrollView>
@@ -78,6 +82,7 @@ export default function SuperAdmin() {
       >
         {tab === "overview" && <Overview stats={stats} bookings={bookings} centres={centres} />}
         {tab === "centres" && <Centres centres={centres} reload={load} setCreating={setCreating} />}
+        {tab === "admins" && <CentreAdmins admins={centreAdmins} centres={centres} reload={load} />}
         {tab === "bookings" && <Bookings bookings={bookings} reload={load} />}
         {tab === "masters" && <Masters locations={locations} subjects={subjects} reload={load} />}
       </ScrollView>
@@ -327,6 +332,86 @@ function CreateCentreModal({ visible, onClose, onCreated }: any) {
   );
 }
 
+function CentreAdmins({ admins, centres, reload }: any) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [centreId, setCentreId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
+
+  const submit = async () => {
+    if (!name.trim() || !email.trim() || !password.trim() || !centreId) {
+      setErr("All fields including a centre are required"); return;
+    }
+    setBusy(true); setErr("");
+    try {
+      await api.createCentreAdmin({ name: name.trim(), email: email.trim(), password, centre_id: centreId });
+      setCreated({ email: email.trim(), password });
+      setName(""); setEmail(""); setPassword(""); setCentreId("");
+      reload();
+    } catch (e: any) { setErr(e.message || "Failed"); }
+    finally { setBusy(false); }
+  };
+
+  const remove = (a: any) => {
+    Alert.alert("Revoke this admin?", `Remove ${a.email}? Their centre will be unlinked.`, [
+      { text: "Cancel" },
+      { text: "Revoke", style: "destructive", onPress: async () => { await api.removeCentreAdmin(a.id); reload(); } },
+    ]);
+  };
+
+  const unowned = centres.filter((c: any) => !admins.some((a: any) => a.centre_id === c.id));
+
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Create Centre Admin</Text>
+      <Field label="Admin Name *" testID="ca-name" value={name} onChangeText={setName} />
+      <Field label="Login Email *" testID="ca-email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
+      <Field label="Login Password *" testID="ca-password" value={password} onChangeText={setPassword} secureTextEntry />
+      <Text style={styles.miniLbl}>Assign to Centre *</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+        {unowned.length === 0 && <Text style={{ color: colors.muted2 }}>All centres already have an admin. Create a new centre first.</Text>}
+        {unowned.map((c: any) => (
+          <TouchableOpacity key={c.id} onPress={() => setCentreId(c.id)} style={[styles.chipMini, centreId === c.id && styles.chipMiniActive]} testID={`ca-c-${c.id}`}>
+            <Text style={[styles.chipMiniTxt, centreId === c.id && { color: colors.ivory }]}>{c.name}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {err ? <Text style={{ color: colors.red, marginBottom: 8 }}>{err}</Text> : null}
+      <Button title="Create & Issue Credentials" onPress={submit} loading={busy} variant="gold" testID="ca-submit" />
+
+      {created && (
+        <View style={styles.credBox}>
+          <Ionicons name="key" size={18} color={colors.gold} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.credTitle}>Credentials issued — share securely</Text>
+            <Text style={styles.credLine}>Email: <Text style={{ color: colors.ivory }}>{created.email}</Text></Text>
+            <Text style={styles.credLine}>Password: <Text style={{ color: colors.ivory }}>{created.password}</Text></Text>
+          </View>
+          <TouchableOpacity onPress={() => setCreated(null)}><Ionicons name="close" size={18} color={colors.muted2} /></TouchableOpacity>
+        </View>
+      )}
+
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Existing Admins ({admins.length})</Text>
+      {admins.map((a: any) => (
+        <View key={a.id} style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName}>{a.name}</Text>
+            <Text style={styles.rowSub}>{a.email}</Text>
+            <Text style={styles.rowSub}>Centre: {a.centre_name || "Unassigned"}</Text>
+          </View>
+          <TouchableOpacity onPress={() => remove(a)} style={{ padding: 6 }} testID={`ca-del-${a.id}`}>
+            <Ionicons name="trash" size={16} color={colors.red} />
+          </TouchableOpacity>
+        </View>
+      ))}
+      {admins.length === 0 && <Text style={{ color: colors.muted2 }}>No centre admins yet.</Text>}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.navy, gap: 8 },
   link: { color: colors.gold, fontFamily: fontFamily.sansBold, marginTop: 8 },
@@ -363,4 +448,7 @@ const styles = StyleSheet.create({
   chipMini: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.navy3 },
   chipMiniActive: { backgroundColor: colors.violet, borderColor: colors.violet },
   chipMiniTxt: { color: colors.muted2, fontFamily: fontFamily.sansMed, fontSize: 11 },
+  credBox: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14, padding: 14, borderRadius: 14, backgroundColor: "rgba(212,168,67,0.08)", borderWidth: 1, borderColor: "rgba(212,168,67,0.4)" },
+  credTitle: { color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 12, marginBottom: 4 },
+  credLine: { color: colors.lavender, fontFamily: fontFamily.mono, fontSize: 12, marginTop: 2 },
 });
