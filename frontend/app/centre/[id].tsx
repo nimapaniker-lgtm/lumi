@@ -158,7 +158,8 @@ export default function CentreDetail() {
           <Text style={styles.bookHint}>Starting from</Text>
           <Text style={styles.bookFee}>{centre.fee || "₹—/month"}</Text>
         </View>
-        <Button testID="book-now" title="Book Now" variant="gold" full={false} onPress={() => router.push({ pathname: "/book/[centreId]", params: { centreId: String(id) } })} />
+        <Button testID="request-admission" title="Request Admission" variant="secondary" full={false} onPress={() => router.push({ pathname: "/admission/[centreId]", params: { centreId: String(id) } })} />
+        <Button testID="book-now" title="Book" variant="gold" full={false} onPress={() => router.push({ pathname: "/book/[centreId]", params: { centreId: String(id) } })} />
       </View>
     </View>
   );

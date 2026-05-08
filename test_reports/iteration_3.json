@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 3 backend testing complete. Created /app/backend/tests/test_iteration3_features.py with 35 new tests covering admissions+chat, parent role login, offline student creation, student PATCH, reset-parent, timetable, notes (file_b64 excluded from list), report cards, parent dashboard, profile completeness, nearby distance, activity log, CSV exports, smart notifications and RBAC. All 35 new tests pass and all 71 prior regression tests still pass (total 106/106).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/register", "issue": "RegisterIn uses pydantic EmailStr which rejects reserved TLD '.local'. Customers cannot register with @lumiqo.local — this is fine because parent users are created server-side with that domain and LoginIn (plain str) accepts them. Tests use @example.com for customer registration."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3_features.py",
+    "/app/backend/tests/test_lumiqo_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "No fixes required. All iteration 3 backend features working as specified.",
+    "Optional: consider stripping/lowercasing parent_email in StudentIn payload server-side if upstream callers pass mixed-case (already lowercased in offline endpoint, behaviour matches credential card)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1500+ lines — consider modularising into routers (auth, centres, admissions, students, parent) for maintainability.",
+    "_resolve_centre_for_admin returns None for super_admin, but several admissions/timetable endpoints assume a centre dict. They are gated to centre_admin via require_roles, so safe.",
+    "/api/centres/nearby query already filters lat/lng != None, so the inner None-skip is redundant but harmless.",
+    "Notes list strips file_b64 via projection (good); single GET returns it (good).",
+    "Activity log only written for admission accept/reject — could expand to centre status changes, admin creation, etc.",
+    "JWT_SECRET pulled from env (good); 30-day expiry is long but explicitly mobile-friendly per design."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration3_features.py (new — 35 tests)"
+  ],
+  "success_rate": {"backend": "100% (106/106)", "frontend": "not tested (backend-only request)"},
+  "seed_data_creation": "TEST_ prefixed centre, students, notes, parent users — all cleaned up in TestZCleanup.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: pytest backend/tests/test_iteration3_features.py backend/tests/test_lumiqo_backend.py -q. Iteration3 cleanup deletes any TEST_ centre owned by demo CA so regression tests stay green when run in same session. RegisterIn rejects @lumiqo.local (reserved TLD); use @example.com for new customer registrations in tests. Parent emails generated server-side as parent_<id>@lumiqo.local — login works via LoginIn (plain str).",
+  "rca_of_issue": "N/A — no bugs found."
+}

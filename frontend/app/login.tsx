@@ -39,6 +39,7 @@ export default function Login() {
         const u = await signIn(email.trim(), password);
         if (u.role === "super_admin") router.replace("/super-admin");
         else if (u.role === "centre_admin") router.replace("/centre-admin");
+        else if ((u as any).role === "parent") router.replace("/parent");
         else router.replace("/(customer)/browse");
       } else {
         // Only customer can self-register

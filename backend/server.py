@@ -104,7 +104,7 @@ def serialize(doc: dict) -> dict:
 
 
 # ----------------------------- Models ----------------------------------------
-RoleType = Literal["super_admin", "centre_admin", "customer"]
+RoleType = Literal["super_admin", "centre_admin", "customer", "parent"]
 
 
 class RegisterIn(BaseModel):
@@ -145,7 +145,7 @@ class FeesIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    email: EmailStr
+    email: str
     password: str
 
 
@@ -173,10 +173,14 @@ class CentreIn(BaseModel):
     about: str = ""
     banner: str = ""  # base64 or URL
     logo: str = ""    # base64 or URL
-    classes: List[str] = []      # e.g. ["1st Std", "10th Std"]
-    subjects: List[str] = []     # e.g. ["Math", "Physics"]
+    classes: List[str] = []
+    subjects: List[str] = []
     faculty: List[FacultyItem] = []
     batches: List[BatchSlot] = []
+    maps_link: str = ""
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    google_rating: Optional[float] = None
 
 
 class BookingIn(BaseModel):
@@ -276,6 +280,7 @@ async def list_centres(class_level: Optional[str] = None, location: Optional[str
     docs = await db.centres.find(query, {"_id": 0}).to_list(500)
     for d in docs:
         d["rating"] = d.get("rating", 4.5)
+        d["profile_completeness"] = _profile_completeness(d)
     return docs
 
 
@@ -290,6 +295,7 @@ async def get_centre(centre_id: str):
         if isinstance(r.get("created_at"), datetime):
             r["created_at"] = iso(r["created_at"])
     c["reviews"] = reviews
+    c["profile_completeness"] = _profile_completeness(c)
     return c
 
 
@@ -712,6 +718,548 @@ async def recommendations(payload: RecommendIn):
         return {"recommendations": ranked, "summary": "Curated picks based on rating and subject fit."}
 
 
+# ----------------------------- ADMISSIONS / TIMETABLE / NOTES / REPORTS -------
+class AdmissionRequestIn(BaseModel):
+    centre_id: str
+    student_name: str
+    class_level: str
+    subjects: List[str] = []
+    contact: str = ""
+    parent_email: str = ""
+    note: str = ""
+
+
+class AdmissionMessageIn(BaseModel):
+    text: str
+
+
+class TimetableSlotIn(BaseModel):
+    day: str  # Mon..Sun
+    start: str  # HH:MM
+    end: str
+    subject: str
+    batch_id: str = ""
+    note: str = ""
+
+
+class NoteIn(BaseModel):
+    subject: str
+    chapter: str
+    title: str
+    body: str = ""
+    file_b64: str = ""
+    file_name: str = ""
+
+
+class ReportCardIn(BaseModel):
+    student_id: str
+    period: str  # e.g. "Feb 2026" or "Term 1"
+    marks: List[dict] = []  # [{subject, score, max}]
+    attendance_pct: Optional[float] = None
+    remarks: str = ""
+
+
+class StudentUpdateIn(BaseModel):
+    name: Optional[str] = None
+    contact: Optional[str] = None
+    parent_email: Optional[str] = None
+    class_level: Optional[str] = None
+    subject: Optional[str] = None
+    batch_id: Optional[str] = None
+    fee_amount: Optional[float] = None
+
+
+class NearbyIn(BaseModel):
+    lat: float
+    lng: float
+    max_km: float = 50
+
+
+def _haversine(lat1, lon1, lat2, lon2):
+    import math
+    R = 6371
+    dLat = math.radians(lat2 - lat1); dLon = math.radians(lon2 - lon1)
+    a = math.sin(dLat/2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dLon/2)**2
+    return round(R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
+
+
+async def _log_activity(actor: dict, action: str, target: str = "", meta: Optional[dict] = None):
+    await db.activity.insert_one({
+        "id": str(uuid.uuid4()),
+        "actor_id": actor.get("id"),
+        "actor_email": actor.get("email"),
+        "actor_role": actor.get("role"),
+        "action": action,
+        "target": target,
+        "meta": meta or {},
+        "created_at": now_utc(),
+    })
+
+
+# Admission flow
+@api.post("/admissions")
+async def request_admission(payload: AdmissionRequestIn, creds: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
+    centre = await db.centres.find_one({"id": payload.centre_id}, {"_id": 0})
+    if not centre:
+        raise HTTPException(status_code=404, detail="Institute not found")
+    user_id = None
+    if creds and creds.credentials:
+        try:
+            u = await _user_from_token(creds.credentials)
+            user_id = u["id"]
+        except HTTPException:
+            user_id = None
+    aid = str(uuid.uuid4())
+    doc = payload.model_dump()
+    doc.update({
+        "id": aid, "user_id": user_id, "centre_name": centre["name"],
+        "status": "pending", "created_at": now_utc(),
+    })
+    await db.admissions.insert_one(doc)
+    if centre.get("owner_id"):
+        await db.notifications.insert_one({
+            "id": str(uuid.uuid4()), "user_id": centre["owner_id"],
+            "title": "New admission request", "body": f"{payload.student_name} → {', '.join(payload.subjects) or 'subjects TBD'}",
+            "type": "admission", "read": False, "created_at": now_utc(),
+        })
+    return serialize(doc)
+
+
+@api.get("/admissions/mine")
+async def my_admissions(user: dict = Depends(get_current_user)):
+    docs = await db.admissions.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+@api.get("/admissions/centre")
+async def centre_admissions(user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    docs = await db.admissions.find({"centre_id": centre["id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+def _gen_password(n: int = 8) -> str:
+    import secrets, string
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(n))
+
+
+@api.patch("/admissions/{aid}/status")
+async def set_admission_status(aid: str, body: dict, user: dict = Depends(require_roles("centre_admin"))):
+    new_status = body.get("status")
+    if new_status not in ("accepted", "rejected"):
+        raise HTTPException(status_code=400, detail="Invalid status")
+    centre = await _resolve_centre_for_admin(user)
+    adm = await db.admissions.find_one({"id": aid, "centre_id": centre["id"]})
+    if not adm:
+        raise HTTPException(status_code=404, detail="Admission not found")
+    update = {"status": new_status, "updated_at": now_utc()}
+    parent_creds = None
+    if new_status == "accepted":
+        # create student profile
+        student_id = str(uuid.uuid4())
+        # generate parent login
+        parent_email = (adm.get("parent_email") or f"parent_{student_id[:6]}@lumiqo.local").lower()
+        parent_pwd = _gen_password(8)
+        # if parent email already in users (re-admission), reuse and link to new student
+        parent_user = await db.users.find_one({"email": parent_email})
+        if not parent_user:
+            parent_uid = str(uuid.uuid4())
+            await db.users.insert_one({
+                "id": parent_uid, "email": parent_email,
+                "name": f"Parent of {adm.get('student_name', 'Student')}",
+                "role": "parent", "password_hash": hash_password(parent_pwd),
+                "linked_student_ids": [student_id],
+                "created_at": now_utc(),
+            })
+            parent_creds = {"email": parent_email, "password": parent_pwd}
+        else:
+            await db.users.update_one({"id": parent_user["id"]}, {"$addToSet": {"linked_student_ids": student_id}})
+        await db.students.insert_one({
+            "id": student_id, "centre_id": centre["id"],
+            "name": adm["student_name"], "contact": adm.get("contact", ""),
+            "parent_email": parent_email,
+            "class_level": adm.get("class_level", ""),
+            "subject": ", ".join(adm.get("subjects", []) or []),
+            "fee_amount": 0, "created_at": now_utc(),
+            "admission_id": aid,
+        })
+        update["student_id"] = student_id
+    await db.admissions.update_one({"id": aid}, {"$set": update})
+    # notify requester
+    if adm.get("user_id"):
+        await db.notifications.insert_one({
+            "id": str(uuid.uuid4()), "user_id": adm["user_id"],
+            "title": f"Admission {new_status}",
+            "body": f"Your admission request to {centre['name']} was {new_status}.",
+            "type": "admission", "read": False, "created_at": now_utc(),
+        })
+    await _log_activity(user, f"admission.{new_status}", aid)
+    out = {"ok": True, "status": new_status}
+    if parent_creds:
+        out["parent_credentials"] = parent_creds  # one-time visibility
+    return out
+
+
+@api.get("/admissions/{aid}/messages")
+async def get_admission_messages(aid: str, user: dict = Depends(get_current_user)):
+    adm = await db.admissions.find_one({"id": aid}, {"_id": 0})
+    if not adm:
+        raise HTTPException(status_code=404, detail="Not found")
+    centre = await db.centres.find_one({"id": adm["centre_id"]}, {"_id": 0})
+    if user["role"] == "centre_admin":
+        if not centre or centre.get("owner_id") != user["id"]:
+            raise HTTPException(status_code=403, detail="Not your institute")
+    elif adm.get("user_id") != user["id"] and user["role"] != "super_admin":
+        raise HTTPException(status_code=403, detail="Not your request")
+    docs = await db.adm_messages.find({"admission_id": aid}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+@api.post("/admissions/{aid}/messages")
+async def send_admission_message(aid: str, payload: AdmissionMessageIn, user: dict = Depends(get_current_user)):
+    adm = await db.admissions.find_one({"id": aid})
+    if not adm:
+        raise HTTPException(status_code=404, detail="Not found")
+    centre = await db.centres.find_one({"id": adm["centre_id"]})
+    if user["role"] == "centre_admin":
+        if not centre or centre.get("owner_id") != user["id"]:
+            raise HTTPException(status_code=403, detail="Not your institute")
+    elif adm.get("user_id") != user["id"] and user["role"] != "super_admin":
+        raise HTTPException(status_code=403, detail="Not your request")
+    msg = {
+        "id": str(uuid.uuid4()), "admission_id": aid,
+        "sender_id": user["id"], "sender_role": user["role"],
+        "sender_name": user.get("name", "User"),
+        "text": payload.text, "created_at": now_utc(),
+    }
+    await db.adm_messages.insert_one(msg)
+    return serialize(dict(msg))
+
+
+# Offline student creation (institute creates profile directly without admission flow)
+@api.post("/students/offline")
+async def create_student_offline(payload: StudentIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    sid = str(uuid.uuid4())
+    parent_email = (payload.parent_email or f"parent_{sid[:6]}@lumiqo.local").lower()
+    parent_pwd = _gen_password(8)
+    existing_parent = await db.users.find_one({"email": parent_email})
+    parent_creds = None
+    if not existing_parent:
+        parent_uid = str(uuid.uuid4())
+        await db.users.insert_one({
+            "id": parent_uid, "email": parent_email,
+            "name": f"Parent of {payload.name}",
+            "role": "parent", "password_hash": hash_password(parent_pwd),
+            "linked_student_ids": [sid], "created_at": now_utc(),
+        })
+        parent_creds = {"email": parent_email, "password": parent_pwd}
+    else:
+        await db.users.update_one({"id": existing_parent["id"]}, {"$addToSet": {"linked_student_ids": sid}})
+    doc = payload.model_dump()
+    doc.update({"id": sid, "centre_id": centre["id"], "parent_email": parent_email, "created_at": now_utc()})
+    await db.students.insert_one(doc)
+    out = serialize(doc)
+    if parent_creds:
+        out["parent_credentials"] = parent_creds
+    return out
+
+
+@api.patch("/students/{sid}")
+async def update_student(sid: str, payload: StudentUpdateIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    update = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if not update:
+        return {"ok": True}
+    res = await db.students.update_one({"id": sid, "centre_id": centre["id"]}, {"$set": update})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True}
+
+
+@api.post("/students/{sid}/reset-parent")
+async def reset_parent_creds(sid: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    student = await db.students.find_one({"id": sid, "centre_id": centre["id"]})
+    if not student:
+        raise HTTPException(status_code=404, detail="Not found")
+    parent = await db.users.find_one({"email": student.get("parent_email")})
+    if not parent:
+        raise HTTPException(status_code=404, detail="Parent account not found")
+    new_pwd = _gen_password(8)
+    await db.users.update_one({"id": parent["id"]}, {"$set": {"password_hash": hash_password(new_pwd)}})
+    return {"ok": True, "parent_credentials": {"email": parent["email"], "password": new_pwd}}
+
+
+# Timetable (per centre)
+@api.get("/timetable")
+async def get_timetable(centre_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    if user["role"] == "centre_admin":
+        centre = await _resolve_centre_for_admin(user); cid = centre["id"]
+    elif user["role"] == "parent":
+        # use first linked student's centre
+        sid = (user.get("linked_student_ids") or [None])[0]
+        if not sid: return []
+        s = await db.students.find_one({"id": sid}); cid = s["centre_id"] if s else None
+        if not cid: return []
+    else:
+        cid = centre_id
+        if not cid: return []
+    docs = await db.timetable.find({"centre_id": cid}, {"_id": 0}).sort("day", 1).to_list(500)
+    return docs
+
+
+@api.post("/timetable")
+async def add_timetable_slot(payload: TimetableSlotIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    doc = payload.model_dump()
+    doc.update({"id": str(uuid.uuid4()), "centre_id": centre["id"], "created_at": now_utc()})
+    await db.timetable.insert_one(doc)
+    return serialize(doc)
+
+
+@api.delete("/timetable/{tid}")
+async def del_timetable_slot(tid: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    await db.timetable.delete_one({"id": tid, "centre_id": centre["id"]})
+    return {"ok": True}
+
+
+# Notes / Documents
+@api.get("/notes")
+async def get_notes(centre_id: Optional[str] = None, subject: Optional[str] = None, user: dict = Depends(get_current_user)):
+    if user["role"] == "centre_admin":
+        centre = await _resolve_centre_for_admin(user); cid = centre["id"]
+    elif user["role"] == "parent":
+        sid = (user.get("linked_student_ids") or [None])[0]
+        s = await db.students.find_one({"id": sid}) if sid else None
+        cid = s["centre_id"] if s else None
+        if not cid: return []
+    else:
+        cid = centre_id
+        if not cid: return []
+    q: dict = {"centre_id": cid}
+    if subject: q["subject"] = subject
+    docs = await db.notes.find(q, {"_id": 0, "file_b64": 0}).sort("created_at", -1).to_list(500)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+@api.get("/notes/{nid}")
+async def get_note(nid: str, user: dict = Depends(get_current_user)):
+    note = await db.notes.find_one({"id": nid}, {"_id": 0})
+    if not note:
+        raise HTTPException(status_code=404, detail="Not found")
+    if isinstance(note.get("created_at"), datetime):
+        note["created_at"] = iso(note["created_at"])
+    return note
+
+
+@api.post("/notes")
+async def create_note(payload: NoteIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    doc = payload.model_dump()
+    doc.update({"id": str(uuid.uuid4()), "centre_id": centre["id"], "created_at": now_utc()})
+    await db.notes.insert_one(doc)
+    return {"id": doc["id"], "ok": True}
+
+
+@api.delete("/notes/{nid}")
+async def delete_note(nid: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    await db.notes.delete_one({"id": nid, "centre_id": centre["id"]})
+    return {"ok": True}
+
+
+# Report cards
+@api.post("/reports")
+async def create_report(payload: ReportCardIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    student = await db.students.find_one({"id": payload.student_id, "centre_id": centre["id"]})
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not in your institute")
+    doc = payload.model_dump()
+    doc.update({"id": str(uuid.uuid4()), "centre_id": centre["id"], "created_at": now_utc()})
+    await db.reports.insert_one(doc)
+    return {"id": doc["id"], "ok": True}
+
+
+@api.get("/reports/student/{sid}")
+async def reports_for_student(sid: str, user: dict = Depends(get_current_user)):
+    if user["role"] == "parent":
+        if sid not in (user.get("linked_student_ids") or []):
+            raise HTTPException(status_code=403, detail="Forbidden")
+    elif user["role"] == "centre_admin":
+        centre = await _resolve_centre_for_admin(user)
+        student = await db.students.find_one({"id": sid, "centre_id": centre["id"]})
+        if not student:
+            raise HTTPException(status_code=404, detail="Not your student")
+    docs = await db.reports.find({"student_id": sid}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+# Parent dashboard (one-shot rich response)
+@api.get("/parent/dashboard")
+async def parent_dashboard(user: dict = Depends(require_roles("parent"))):
+    sids = user.get("linked_student_ids") or []
+    students = []
+    for sid in sids:
+        s = await db.students.find_one({"id": sid}, {"_id": 0})
+        if not s:
+            continue
+        centre = await db.centres.find_one({"id": s["centre_id"]}, {"_id": 0}) if s.get("centre_id") else None
+        # attendance: last 30 days
+        thirty = (now_utc() - timedelta(days=30))
+        present_count = await db.attendance.count_documents({"student_id": sid, "present": True, "marked_at": {"$gte": thirty}})
+        absent_count = await db.attendance.count_documents({"student_id": sid, "present": False, "marked_at": {"$gte": thirty}})
+        # current month fee
+        cur_month = now_utc().strftime("%Y-%m")
+        fee = await db.fees.find_one({"student_id": sid, "month": cur_month}, {"_id": 0})
+        # latest report
+        latest = await db.reports.find_one({"student_id": sid}, {"_id": 0}, sort=[("created_at", -1)])
+        if latest and isinstance(latest.get("created_at"), datetime):
+            latest["created_at"] = iso(latest["created_at"])
+        students.append({
+            "student": s,
+            "centre": {k: centre.get(k) for k in ("id", "name", "location", "phone", "logo", "banner", "maps_link", "timing")} if centre else None,
+            "attendance_30d": {"present": present_count, "absent": absent_count},
+            "fee_current": fee or {"month": cur_month, "paid": False, "amount": s.get("fee_amount", 0)},
+            "latest_report": latest,
+        })
+    return {"students": students}
+
+
+# Profile completeness — returned on /centres/{id} and a dedicated endpoint
+def _profile_completeness(c: dict) -> int:
+    fields = [
+        bool(c.get("name")), bool(c.get("tagline")), bool(c.get("location")),
+        bool(c.get("phone")), bool(c.get("email")), bool(c.get("about")),
+        bool(c.get("fee")), bool(c.get("timing")), bool(c.get("banner")),
+        bool(c.get("logo")), bool(c.get("classes")), bool(c.get("subjects")),
+        bool(c.get("faculty")), bool(c.get("batches")), bool(c.get("maps_link")),
+    ]
+    return round(100 * sum(fields) / len(fields))
+
+
+@api.get("/centres/{centre_id}/completeness")
+async def centre_completeness(centre_id: str, user: dict = Depends(require_roles("centre_admin", "super_admin"))):
+    c = await db.centres.find_one({"id": centre_id}, {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"completeness": _profile_completeness(c)}
+
+
+# Distance (nearest first)
+@api.post("/centres/nearby")
+async def nearby_centres(payload: NearbyIn):
+    docs = await db.centres.find({"status": "active", "lat": {"$ne": None}, "lng": {"$ne": None}}, {"_id": 0}).to_list(500)
+    res = []
+    for c in docs:
+        if c.get("lat") is None or c.get("lng") is None:
+            continue
+        d = _haversine(payload.lat, payload.lng, c["lat"], c["lng"])
+        if d <= payload.max_km:
+            c["distance_km"] = d
+            res.append(c)
+    return sorted(res, key=lambda x: x["distance_km"])
+
+
+# Activity logs (super admin)
+@api.get("/activity")
+async def list_activity(user: dict = Depends(require_roles("super_admin"))):
+    docs = await db.activity.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+# Data exports (centre admin) — returns CSV strings
+@api.get("/export/students")
+async def export_students(user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    docs = await db.students.find({"centre_id": centre["id"]}, {"_id": 0}).to_list(1000)
+    rows = ["name,contact,parent_email,class_level,subject,fee_amount"]
+    for s in docs:
+        rows.append(",".join(str(s.get(k, "")).replace(",", " ") for k in ("name","contact","parent_email","class_level","subject","fee_amount")))
+    return {"csv": "\n".join(rows), "count": len(docs)}
+
+
+@api.get("/export/attendance")
+async def export_attendance(user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    docs = await db.attendance.find({"centre_id": centre["id"]}, {"_id": 0}).to_list(10000)
+    rows = ["student_id,date,present"]
+    for a in docs:
+        rows.append(f"{a['student_id']},{a['date']},{a['present']}")
+    return {"csv": "\n".join(rows), "count": len(docs)}
+
+
+@api.get("/export/fees")
+async def export_fees(user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    docs = await db.fees.find({"centre_id": centre["id"]}, {"_id": 0}).to_list(10000)
+    rows = ["student_id,month,paid,amount"]
+    for f in docs:
+        rows.append(f"{f['student_id']},{f['month']},{f['paid']},{f.get('amount',0)}")
+    return {"csv": "\n".join(rows), "count": len(docs)}
+
+
+# Smart notification trigger (manual run)
+@api.post("/admin/run-notifications")
+async def run_notifications(user: dict = Depends(require_roles("super_admin"))):
+    # Send fee-due reminders to parents whose current month fee is unpaid
+    cur_month = now_utc().strftime("%Y-%m")
+    issued = 0
+    async for student in db.students.find({}):
+        fee = await db.fees.find_one({"student_id": student["id"], "month": cur_month})
+        if not fee or not fee.get("paid"):
+            parent = await db.users.find_one({"email": student.get("parent_email"), "role": "parent"})
+            if parent:
+                await db.notifications.insert_one({
+                    "id": str(uuid.uuid4()), "user_id": parent["id"],
+                    "title": "Fee due reminder",
+                    "body": f"Monthly fee for {student['name']} ({cur_month}) is pending.",
+                    "type": "fee", "read": False, "created_at": now_utc(),
+                })
+                issued += 1
+    # Absence alerts: students absent today
+    today = now_utc().strftime("%Y-%m-%d")
+    async for att in db.attendance.find({"date": today, "present": False}):
+        student = await db.students.find_one({"id": att["student_id"]})
+        if student:
+            parent = await db.users.find_one({"email": student.get("parent_email"), "role": "parent"})
+            if parent:
+                await db.notifications.insert_one({
+                    "id": str(uuid.uuid4()), "user_id": parent["id"],
+                    "title": "Absence alert",
+                    "body": f"{student['name']} marked absent today.",
+                    "type": "attendance", "read": False, "created_at": now_utc(),
+                })
+                issued += 1
+    return {"ok": True, "issued": issued}
+
+
+# Override get_centre to include profile_completeness
+async def __noop():
+    pass
+
+
 # ----------------------------- ROOT ------------------------------------------
 @api.get("/")
 async def root():
@@ -882,6 +1430,12 @@ async def seed():
     await db.students.create_index("centre_id")
     await db.attendance.create_index([("student_id", 1), ("date", 1)], unique=True)
     await db.fees.create_index([("student_id", 1), ("month", 1)], unique=True)
+    await db.admissions.create_index("centre_id")
+    await db.adm_messages.create_index("admission_id")
+    await db.timetable.create_index("centre_id")
+    await db.notes.create_index("centre_id")
+    await db.reports.create_index("student_id")
+    await db.activity.create_index("created_at")
 
     sa_email = os.environ["SUPER_ADMIN_EMAIL"].lower()
     sa_pass = os.environ["SUPER_ADMIN_PASSWORD"]

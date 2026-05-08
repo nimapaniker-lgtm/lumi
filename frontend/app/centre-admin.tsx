@@ -11,7 +11,7 @@ import { Field } from "../src/Field";
 import { Button } from "../src/Button";
 import { colors, fontFamily, CLASSES } from "../src/theme";
 
-type Tab = "overview" | "profile" | "appointments" | "students" | "attendance" | "fees" | "analytics";
+type Tab = "overview" | "profile" | "appointments" | "admissions" | "students" | "attendance" | "fees" | "timetable" | "notes" | "analytics";
 
 export default function CentreAdmin() {
   const router = useRouter();
@@ -68,10 +68,13 @@ export default function CentreAdmin() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
         <TopTab id="overview" tab={tab} setTab={setTab} icon="grid-outline" label="Overview" />
         <TopTab id="profile" tab={tab} setTab={setTab} icon="business-outline" label={centre ? "Profile" : "Create"} />
-        <TopTab id="appointments" tab={tab} setTab={setTab} icon="calendar-outline" label="Appointments" />
+        <TopTab id="admissions" tab={tab} setTab={setTab} icon="mail-unread-outline" label="Admissions" />
+        <TopTab id="appointments" tab={tab} setTab={setTab} icon="calendar-outline" label="Bookings" />
         <TopTab id="students" tab={tab} setTab={setTab} icon="people-outline" label="Students" />
         <TopTab id="attendance" tab={tab} setTab={setTab} icon="checkmark-done-outline" label="Attendance" />
         <TopTab id="fees" tab={tab} setTab={setTab} icon="cash-outline" label="Fees" />
+        <TopTab id="timetable" tab={tab} setTab={setTab} icon="time-outline" label="Timetable" />
+        <TopTab id="notes" tab={tab} setTab={setTab} icon="document-text-outline" label="Notes" />
         <TopTab id="analytics" tab={tab} setTab={setTab} icon="bar-chart-outline" label="Analytics" />
       </ScrollView>
 
@@ -82,10 +85,13 @@ export default function CentreAdmin() {
         >
           {tab === "overview" && <Overview centre={centre} bookings={bookings} analytics={analytics} onCreate={() => setTab("profile")} />}
           {tab === "profile" && <ProfileEditor centre={centre} onSaved={(c) => { setCentre(c); load(); }} />}
+          {tab === "admissions" && <AdmissionsTab centreId={centre?.id} />}
           {tab === "appointments" && <Appointments bookings={bookings} reload={load} centreId={centre?.id} />}
           {tab === "students" && <StudentsTab centreId={centre?.id} />}
           {tab === "attendance" && <AttendanceTab centreId={centre?.id} />}
           {tab === "fees" && <FeesTab centreId={centre?.id} />}
+          {tab === "timetable" && <TimetableTab centreId={centre?.id} />}
+          {tab === "notes" && <NotesTab centreId={centre?.id} />}
           {tab === "analytics" && <Analytics analytics={analytics} />}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -326,6 +332,170 @@ function Analytics({ analytics }: any) {
   );
 }
 
+function AdmissionsTab({ centreId }: any) {
+  const [items, setItems] = useState<any[]>([]);
+  const [creds, setCreds] = useState<{ email: string; password: string } | null>(null);
+
+  const load = async () => {
+    if (!centreId) return;
+    try { setItems(await api.centreAdmissions() as any); } catch {}
+  };
+  useEffect(() => { load(); }, [centreId]);
+
+  const setStatus = async (id: string, status: string) => {
+    try {
+      const r: any = await api.setAdmissionStatus(id, status);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      if (r.parent_credentials) setCreds(r.parent_credentials);
+      load();
+    } catch (e: any) { Alert.alert("Error", e.message); }
+  };
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Admission Requests</Text>
+      {items.map((a) => (
+        <View key={a.id} style={styles.bkCard}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName}>{a.student_name}</Text>
+            <Text style={styles.rowSub}>{a.class_level} • {(a.subjects || []).join(", ") || "—"}</Text>
+            {a.contact ? <Text style={styles.rowSub}>{a.contact} • {a.parent_email}</Text> : null}
+            {a.note ? <Text style={[styles.rowSub, { fontStyle: "italic" }]}>“{a.note}”</Text> : null}
+            <Text style={[styles.rowSub, { color: a.status === "pending" ? colors.orange : a.status === "accepted" ? colors.green : colors.red, fontFamily: fontFamily.sansBold, marginTop: 4 }]}>{a.status?.toUpperCase()}</Text>
+          </View>
+          {a.status === "pending" && (
+            <View style={{ gap: 6 }}>
+              <TouchableOpacity onPress={() => setStatus(a.id, "accepted")} style={[styles.bkBtn, { backgroundColor: colors.green }]} testID={`adm-acc-${a.id}`}>
+                <Text style={{ color: colors.ivory, fontFamily: fontFamily.sansBold, fontSize: 11 }}>Accept</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setStatus(a.id, "rejected")} style={[styles.bkBtn, { backgroundColor: "rgba(224,92,92,0.2)", borderWidth: 1, borderColor: colors.red }]} testID={`adm-rej-${a.id}`}>
+                <Text style={{ color: colors.red, fontFamily: fontFamily.sansBold, fontSize: 11 }}>Reject</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      ))}
+      {items.length === 0 && <Text style={{ color: colors.muted2 }}>No admission requests yet.</Text>}
+
+      {creds && (
+        <View style={[styles.row, { borderColor: colors.gold, backgroundColor: "rgba(212,168,67,0.08)", flexDirection: "column", alignItems: "stretch" }]}>
+          <Text style={{ color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 13, marginBottom: 6 }}>📋 Parent credentials — share once, never shown again</Text>
+          <Text style={{ color: colors.lavender, fontFamily: fontFamily.mono }}>Email: <Text style={{ color: colors.ivory }}>{creds.email}</Text></Text>
+          <Text style={{ color: colors.lavender, fontFamily: fontFamily.mono }}>Password: <Text style={{ color: colors.ivory }}>{creds.password}</Text></Text>
+          <TouchableOpacity onPress={() => setCreds(null)} style={{ alignSelf: "flex-end", marginTop: 6 }}><Text style={{ color: colors.muted2 }}>Got it</Text></TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function TimetableTab({ centreId }: any) {
+  const [slots, setSlots] = useState<any[]>([]);
+  const [day, setDay] = useState("Mon");
+  const [start, setStart] = useState(""); const [end, setEnd] = useState("");
+  const [subject, setSubject] = useState("");
+  const days = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+
+  const load = async () => {
+    if (!centreId) return;
+    try { setSlots(await api.getTimetable() as any); } catch {}
+  };
+  useEffect(() => { load(); }, [centreId]);
+
+  const add = async () => {
+    if (!start || !end || !subject.trim()) { Alert.alert("Missing", "Day, time and subject required"); return; }
+    await api.addTimetableSlot({ day, start, end, subject: subject.trim(), batch_id: "", note: "" });
+    setStart(""); setEnd(""); setSubject(""); load();
+  };
+  const del = async (id: string) => { await api.delTimetable(id); load(); };
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Add Slot</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+        {days.map((d) => (
+          <TouchableOpacity key={d} onPress={() => setDay(d)} style={[styles.chipMini, day === d && styles.chipMiniActive]} testID={`tt-day-${d}`}>
+            <Text style={[styles.chipMiniTxt, day === d && { color: colors.ivory }]}>{d}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Field label="Start" testID="tt-start" value={start} onChangeText={setStart} placeholder="16:00" /></View>
+        <View style={{ flex: 1 }}><Field label="End" testID="tt-end" value={end} onChangeText={setEnd} placeholder="18:00" /></View>
+      </View>
+      <Field label="Subject" testID="tt-subject" value={subject} onChangeText={setSubject} placeholder="Math" />
+      <Button title="Add Slot" onPress={add} variant="gold" testID="tt-add" />
+
+      <Text style={[styles.sectionTitle, { marginTop: 22 }]}>Weekly Schedule</Text>
+      {slots.map((s) => (
+        <View key={s.id} style={styles.row}>
+          <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: "rgba(124,92,252,0.2)", alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ color: colors.lavender, fontFamily: fontFamily.sansBold, fontSize: 11 }}>{s.day}</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName}>{s.subject}</Text>
+            <Text style={styles.rowSub}>{s.start} – {s.end}</Text>
+          </View>
+          <TouchableOpacity onPress={() => del(s.id)} style={{ padding: 6 }} testID={`tt-del-${s.id}`}><Ionicons name="trash" size={16} color={colors.red} /></TouchableOpacity>
+        </View>
+      ))}
+      {slots.length === 0 && <Text style={{ color: colors.muted2 }}>No slots yet.</Text>}
+    </View>
+  );
+}
+
+function NotesTab({ centreId }: any) {
+  const [notes, setNotes] = useState<any[]>([]);
+  const [subject, setSubject] = useState("");
+  const [chapter, setChapter] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+
+  const load = async () => {
+    if (!centreId) return;
+    try { setNotes(await api.getNotes() as any); } catch {}
+  };
+  useEffect(() => { load(); }, [centreId]);
+
+  const add = async () => {
+    if (!title.trim() || !subject.trim()) { Alert.alert("Missing", "Subject and title required"); return; }
+    await api.createNote({ subject: subject.trim(), chapter: chapter.trim(), title: title.trim(), body, file_b64: "", file_name: "" });
+    setSubject(""); setChapter(""); setTitle(""); setBody(""); load();
+  };
+  const del = async (id: string) => { await api.delNote(id); load(); };
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Add Note</Text>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Field label="Subject" testID="nt-subject" value={subject} onChangeText={setSubject} placeholder="Math" /></View>
+        <View style={{ flex: 1 }}><Field label="Chapter" testID="nt-chapter" value={chapter} onChangeText={setChapter} placeholder="Algebra" /></View>
+      </View>
+      <Field label="Title" testID="nt-title" value={title} onChangeText={setTitle} placeholder="Quadratic equations" />
+      <Field label="Notes" testID="nt-body" value={body} onChangeText={setBody} multiline numberOfLines={5} style={{ height: 120, textAlignVertical: "top" }} />
+      <Button title="Publish Note" onPress={add} variant="gold" testID="nt-add" />
+
+      <Text style={[styles.sectionTitle, { marginTop: 22 }]}>Published</Text>
+      {notes.map((n) => (
+        <View key={n.id} style={styles.row}>
+          <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: "rgba(212,168,67,0.15)", alignItems: "center", justifyContent: "center" }}>
+            <Ionicons name="document-text" size={16} color={colors.gold} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName}>{n.title}</Text>
+            <Text style={styles.rowSub}>{n.subject} • {n.chapter}</Text>
+          </View>
+          <TouchableOpacity onPress={() => del(n.id)} style={{ padding: 6 }} testID={`nt-del-${n.id}`}><Ionicons name="trash" size={16} color={colors.red} /></TouchableOpacity>
+        </View>
+      ))}
+      {notes.length === 0 && <Text style={{ color: colors.muted2 }}>No notes yet.</Text>}
+    </View>
+  );
+}
+
 function StudentsTab({ centreId }: any) {
   const [students, setStudents] = useState<any[]>([]);
   const [name, setName] = useState("");
@@ -333,8 +503,10 @@ function StudentsTab({ centreId }: any) {
   const [classLevel, setClassLevel] = useState("");
   const [subject, setSubject] = useState("");
   const [feeAmount, setFeeAmount] = useState("");
+  const [parentEmail, setParentEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [creds, setCreds] = useState<{ email: string; password: string } | null>(null);
 
   const load = async () => {
     if (!centreId) return;
@@ -346,11 +518,13 @@ function StudentsTab({ centreId }: any) {
     if (!name.trim()) { setErr("Name is required"); return; }
     setBusy(true); setErr("");
     try {
-      await api.addStudent({
+      const r: any = await api.createStudentOffline({
         name: name.trim(), contact: contact.trim(), class_level: classLevel.trim(),
         subject: subject.trim(), fee_amount: parseFloat(feeAmount) || 0,
+        parent_email: parentEmail.trim(),
       });
-      setName(""); setContact(""); setClassLevel(""); setSubject(""); setFeeAmount("");
+      if (r.parent_credentials) setCreds(r.parent_credentials);
+      setName(""); setContact(""); setClassLevel(""); setSubject(""); setFeeAmount(""); setParentEmail("");
       load();
     } catch (e: any) { setErr(e.message || "Failed"); }
     finally { setBusy(false); }
@@ -363,11 +537,18 @@ function StudentsTab({ centreId }: any) {
     ]);
   };
 
+  const reset = async (s: any) => {
+    try {
+      const r: any = await api.resetParent(s.id);
+      if (r.parent_credentials) setCreds(r.parent_credentials);
+    } catch (e: any) { Alert.alert("Error", e.message); }
+  };
+
   if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
   return (
     <View>
-      <Text style={styles.sectionTitle}>Add Student</Text>
-      <Field label="Name *" testID="st-name" value={name} onChangeText={setName} />
+      <Text style={styles.sectionTitle}>Add Student (creates parent login)</Text>
+      <Field label="Student Name *" testID="st-name" value={name} onChangeText={setName} />
       <View style={{ flexDirection: "row", gap: 8 }}>
         <View style={{ flex: 1 }}><Field label="Contact" testID="st-contact" value={contact} onChangeText={setContact} keyboardType="phone-pad" /></View>
         <View style={{ flex: 1 }}><Field label="Class" testID="st-class" value={classLevel} onChangeText={setClassLevel} placeholder="10th Std" /></View>
@@ -376,8 +557,18 @@ function StudentsTab({ centreId }: any) {
         <View style={{ flex: 1 }}><Field label="Subject" testID="st-subject" value={subject} onChangeText={setSubject} placeholder="Math" /></View>
         <View style={{ flex: 1 }}><Field label="Monthly Fee (₹)" testID="st-fee" value={feeAmount} onChangeText={setFeeAmount} keyboardType="numeric" /></View>
       </View>
+      <Field label="Parent Email (optional — auto-generated if blank)" testID="st-pemail" value={parentEmail} onChangeText={setParentEmail} keyboardType="email-address" autoCapitalize="none" />
       {err ? <Text style={{ color: colors.red, marginBottom: 8 }}>{err}</Text> : null}
-      <Button title="Add Student" onPress={add} loading={busy} variant="gold" testID="st-add" />
+      <Button title="Add Student & Issue Parent Login" onPress={add} loading={busy} variant="gold" testID="st-add" />
+
+      {creds && (
+        <View style={[styles.row, { borderColor: colors.gold, backgroundColor: "rgba(212,168,67,0.08)", flexDirection: "column", alignItems: "stretch", marginTop: 12 }]}>
+          <Text style={{ color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 13, marginBottom: 6 }}>📋 Parent credentials — copy & share now (won't be shown again)</Text>
+          <Text style={{ color: colors.lavender, fontFamily: fontFamily.mono }}>Email: <Text style={{ color: colors.ivory }}>{creds.email}</Text></Text>
+          <Text style={{ color: colors.lavender, fontFamily: fontFamily.mono }}>Password: <Text style={{ color: colors.ivory }}>{creds.password}</Text></Text>
+          <TouchableOpacity onPress={() => setCreds(null)} style={{ alignSelf: "flex-end", marginTop: 6 }}><Text style={{ color: colors.muted2 }}>Got it</Text></TouchableOpacity>
+        </View>
+      )}
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Roster ({students.length})</Text>
       {students.map((s) => (
@@ -386,7 +577,11 @@ function StudentsTab({ centreId }: any) {
             <Text style={styles.rowName}>{s.name}</Text>
             <Text style={styles.rowSub}>{[s.class_level, s.subject].filter(Boolean).join(" • ") || "—"}</Text>
             {(s.contact || s.fee_amount) ? <Text style={styles.rowSub}>{s.contact} {s.fee_amount ? `• ₹${s.fee_amount}/mo` : ""}</Text> : null}
+            {s.parent_email ? <Text style={[styles.rowSub, { color: colors.lavender }]}>👪 {s.parent_email}</Text> : null}
           </View>
+          <TouchableOpacity onPress={() => reset(s)} style={{ padding: 6 }} testID={`st-reset-${s.id}`}>
+            <Ionicons name="refresh" size={16} color={colors.gold} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => remove(s)} style={{ padding: 6 }} testID={`st-del-${s.id}`}>
             <Ionicons name="trash" size={16} color={colors.red} />
           </TouchableOpacity>

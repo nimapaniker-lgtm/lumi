@@ -104,4 +104,46 @@ export const api = {
   createCentreAdmin: (data: { email: string; password: string; name: string; centre_id: string }) =>
     request("/admin/centre-admins", { method: "POST", body: JSON.stringify(data) }),
   removeCentreAdmin: (id: string) => request(`/admin/centre-admins/${id}`, { method: "DELETE" }),
+
+  // admissions
+  requestAdmission: (data: any) => request("/admissions", { method: "POST", body: JSON.stringify(data) }),
+  myAdmissions: () => request("/admissions/mine"),
+  centreAdmissions: () => request("/admissions/centre"),
+  setAdmissionStatus: (id: string, status: string) =>
+    request(`/admissions/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  getAdmissionMessages: (id: string) => request(`/admissions/${id}/messages`),
+  sendAdmissionMessage: (id: string, text: string) =>
+    request(`/admissions/${id}/messages`, { method: "POST", body: JSON.stringify({ text }) }),
+
+  // offline student creation
+  createStudentOffline: (data: any) => request("/students/offline", { method: "POST", body: JSON.stringify(data) }),
+  updateStudent: (id: string, data: any) => request(`/students/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  resetParent: (id: string) => request(`/students/${id}/reset-parent`, { method: "POST" }),
+
+  // timetable / notes / reports
+  getTimetable: (centre_id?: string) => request(`/timetable${centre_id ? `?centre_id=${centre_id}` : ""}`),
+  addTimetableSlot: (data: any) => request("/timetable", { method: "POST", body: JSON.stringify(data) }),
+  delTimetable: (id: string) => request(`/timetable/${id}`, { method: "DELETE" }),
+  getNotes: (centre_id?: string, subject?: string) => {
+    const qs = new URLSearchParams(Object.fromEntries(Object.entries({ centre_id, subject }).filter(([_, v]) => v) as any)).toString();
+    return request(`/notes${qs ? `?${qs}` : ""}`);
+  },
+  getNote: (id: string) => request(`/notes/${id}`),
+  createNote: (data: any) => request("/notes", { method: "POST", body: JSON.stringify(data) }),
+  delNote: (id: string) => request(`/notes/${id}`, { method: "DELETE" }),
+  createReport: (data: any) => request("/reports", { method: "POST", body: JSON.stringify(data) }),
+  studentReports: (sid: string) => request(`/reports/student/${sid}`),
+
+  // parent
+  parentDashboard: () => request("/parent/dashboard"),
+
+  // misc
+  centreCompleteness: (id: string) => request(`/centres/${id}/completeness`),
+  nearbyCentres: (lat: number, lng: number, max_km = 50) =>
+    request("/centres/nearby", { method: "POST", body: JSON.stringify({ lat, lng, max_km }) }),
+  activity: () => request("/activity"),
+  exportStudents: () => request("/export/students"),
+  exportAttendance: () => request("/export/attendance"),
+  exportFees: () => request("/export/fees"),
+  runNotifications: () => request("/admin/run-notifications", { method: "POST" }),
 };

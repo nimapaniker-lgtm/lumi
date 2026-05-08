@@ -33,6 +33,7 @@ function AuthGate() {
     if (segments[0] === "login") {
       if (user.role === "super_admin") router.replace("/super-admin");
       else if (user.role === "centre_admin") router.replace("/centre-admin");
+      else if (user.role === "parent") router.replace("/parent");
       else router.replace("/(customer)/browse");
     }
   }, [user, loading, segments, router]);
