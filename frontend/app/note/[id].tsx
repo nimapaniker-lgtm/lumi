@@ -3,9 +3,9 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, KeyboardAvoidingV
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { api } from "../src/api";
-import { Field } from "../src/Field";
-import { colors, fontFamily } from "../src/theme";
+import { api } from "../../src/api";
+import { Field } from "../../src/Field";
+import { colors, fontFamily } from "../../src/theme";
 
 export default function NoteDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
