@@ -170,4 +170,7 @@ export const api = {
   // chatbot
   chatbot: (message: string, history: { role: string; content: string }[] = []) =>
     request("/chatbot", { method: "POST", body: JSON.stringify({ message, history }) }),
+
+  // public stats (landing page)
+  publicStats: () => request("/stats/public"),
 };

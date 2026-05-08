@@ -58,6 +58,17 @@ export default function HelpScreen() {
           <Ionicons name="chevron-forward" size={18} color={colors.muted} />
         </TouchableOpacity>
 
+        <View style={[styles.contactCard, { marginTop: 10, borderColor: colors.border, gap: 14 }]}>
+          <View style={[styles.contactIcon, { backgroundColor: "rgba(124,92,252,0.18)" }]}>
+            <Ionicons name="person-circle" size={26} color={colors.lavender} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.contactLabel}>OWNER</Text>
+            <Text style={styles.contactValue}>Nima</Text>
+            <Text style={styles.contactHint}>Founder, Lumiqo</Text>
+          </View>
+        </View>
+
         <TouchableOpacity onPress={copyEmail} style={styles.copyBtn} testID="copy-email">
           <Ionicons name="copy-outline" size={16} color={colors.lavender} />
           <Text style={styles.copyTxt}>Copy email address</Text>

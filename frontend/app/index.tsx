@@ -13,13 +13,20 @@ export default function Landing() {
   const insets = useSafeAreaInsets();
   const fade = useRef(new Animated.Value(0)).current;
   const slide = useRef(new Animated.Value(30)).current;
+  const [stats, setStats] = React.useState<{ centres: number; bookings: number; rating: number }>({ centres: 0, bookings: 0, rating: 4.5 });
 
   useEffect(() => {
     Animated.parallel([
       Animated.timing(fade, { toValue: 1, duration: 800, useNativeDriver: true, easing: Easing.out(Easing.cubic) }),
       Animated.timing(slide, { toValue: 0, duration: 800, useNativeDriver: true, easing: Easing.out(Easing.cubic) }),
     ]).start();
+    // Fetch live counts (best-effort)
+    import("../src/api").then(({ api }) => {
+      api.publicStats().then((s: any) => setStats({ centres: s.centres || 0, bookings: s.bookings || 0, rating: s.rating || 4.5 })).catch(() => {});
+    });
   }, [fade, slide]);
+
+  const fmt = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1)}K+` : `${n}+`;
 
   return (
     <View style={styles.root}>
