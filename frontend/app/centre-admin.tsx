@@ -5,6 +5,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
+import * as ImagePicker from "expo-image-picker";
+import { Image } from "react-native";
 import { api } from "../src/api";
 import { useAuth } from "../src/auth";
 import { Field } from "../src/Field";
@@ -171,6 +173,13 @@ function ProfileEditor({ centre, onSaved }: any) {
   const [subjectsInput, setSubjectsInput] = useState((centre?.subjects || []).join(", "));
   const [batchInput, setBatchInput] = useState("");
   const [batches, setBatches] = useState<any[]>(centre?.batches || []);
+  const [banner, setBanner] = useState<string>(centre?.banner || "");
+  const [logo, setLogo] = useState<string>(centre?.logo || "");
+  const [mapsLink, setMapsLink] = useState<string>(centre?.maps_link || "");
+  const [faculty, setFaculty] = useState<any[]>(centre?.faculty || []);
+  const [facultyName, setFacultyName] = useState("");
+  const [facultyDegree, setFacultyDegree] = useState("");
+  const [facultyPhoto, setFacultyPhoto] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -181,8 +190,35 @@ function ProfileEditor({ centre, onSaved }: any) {
       setTiming(centre.timing); setAbout(centre.about);
       setClasses(centre.classes || []); setSubjectsInput((centre.subjects || []).join(", "));
       setBatches(centre.batches || []);
+      setBanner(centre.banner || ""); setLogo(centre.logo || "");
+      setMapsLink(centre.maps_link || ""); setFaculty(centre.faculty || []);
     }
   }, [centre]);
+
+  const pickImage = async (kind: "banner" | "logo" | "faculty") => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) { Alert.alert("Permission needed", "Please allow photo access."); return; }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: kind === "banner" ? [16, 9] : [1, 1],
+      quality: 0.6,
+      base64: true,
+    });
+    if (result.canceled || !result.assets?.[0]?.base64) return;
+    const b64 = `data:image/jpeg;base64,${result.assets[0].base64}`;
+    if (kind === "banner") setBanner(b64);
+    else if (kind === "logo") setLogo(b64);
+    else setFacultyPhoto(b64);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  };
+
+  const addFaculty = () => {
+    if (!facultyName.trim()) return;
+    setFaculty((f) => [...f, { id: `f_${Date.now()}`, name: facultyName.trim(), degree: facultyDegree.trim(), photo: facultyPhoto }]);
+    setFacultyName(""); setFacultyDegree(""); setFacultyPhoto("");
+  };
+  const removeFaculty = (id: string) => setFaculty((f) => f.filter(x => x.id !== id));
 
   const toggleClass = (c: string) => setClasses((prev) => prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c]);
   const addBatch = () => {
@@ -199,10 +235,10 @@ function ProfileEditor({ centre, onSaved }: any) {
         name, tagline, location, phone, email, fee, timing, about,
         classes,
         subjects: subjectsInput.split(",").map(s => s.trim()).filter(Boolean),
-        faculty: centre?.faculty || [],
+        faculty,
         batches,
-        banner: centre?.banner || "",
-        logo: centre?.logo || "",
+        banner, logo,
+        maps_link: mapsLink,
       };
       const res = centre ? await api.updateCentre(centre.id, payload) : await api.createCentre(payload);
       onSaved(res);
@@ -214,9 +250,45 @@ function ProfileEditor({ centre, onSaved }: any) {
   return (
     <View>
       <Text style={styles.sectionTitle}>{centre ? "Edit Centre Profile" : "Create your centre"}</Text>
+
+      <Text style={styles.miniLbl}>Background Photo (Banner)</Text>
+      <TouchableOpacity onPress={() => pickImage("banner")} activeOpacity={0.85} style={styles.bannerPicker} testID="pick-banner">
+        {banner ? (
+          <Image source={{ uri: banner }} style={{ width: "100%", height: "100%", borderRadius: 12 }} />
+        ) : (
+          <View style={styles.imageEmpty}>
+            <Ionicons name="image-outline" size={28} color={colors.muted} />
+            <Text style={styles.imageEmptyTxt}>Tap to upload background photo</Text>
+            <Text style={styles.imageHint}>16:9 recommended • 1200×675</Text>
+          </View>
+        )}
+        {banner ? <View style={styles.imageBadge}><Ionicons name="pencil" size={12} color={colors.ivory} /></View> : null}
+      </TouchableOpacity>
+
+      <Text style={styles.miniLbl}>Logo</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 }}>
+        <TouchableOpacity onPress={() => pickImage("logo")} activeOpacity={0.85} style={styles.logoPicker} testID="pick-logo">
+          {logo ? (
+            <Image source={{ uri: logo }} style={{ width: "100%", height: "100%", borderRadius: 18 }} />
+          ) : (
+            <Ionicons name="image-outline" size={22} color={colors.muted} />
+          )}
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.ivory, fontFamily: fontFamily.sansMed, fontSize: 13 }}>{logo ? "Logo set" : "Upload logo"}</Text>
+          <Text style={{ color: colors.muted2, fontFamily: fontFamily.sans, fontSize: 11, marginTop: 2 }}>Square 1:1, e.g. 400×400</Text>
+        </View>
+        {logo ? (
+          <TouchableOpacity onPress={() => setLogo("")} testID="clear-logo">
+            <Ionicons name="close-circle" size={20} color={colors.red} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
       <Field label="Centre Name *" testID="ed-name" value={name} onChangeText={setName} />
       <Field label="Tagline" testID="ed-tagline" value={tagline} onChangeText={setTagline} placeholder="e.g. Premium coaching since 2010" />
       <Field label="Location *" testID="ed-location" value={location} onChangeText={setLocation} placeholder="Andheri, Mumbai" />
+      <Field label="Google Maps Link" testID="ed-maps" value={mapsLink} onChangeText={setMapsLink} placeholder="https://maps.google.com/?q=..." autoCapitalize="none" />
       <Field label="Phone" testID="ed-phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
       <Field label="Public Email" testID="ed-email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
       <Field label="Fees" testID="ed-fee" value={fee} onChangeText={setFee} placeholder="₹5,000/month" />
@@ -247,6 +319,44 @@ function ProfileEditor({ centre, onSaved }: any) {
           </View>
         ))}
       </View>
+
+      <Text style={[styles.miniLbl, { marginTop: 18 }]}>Faculty</Text>
+      <View style={styles.facBox}>
+        <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
+          <TouchableOpacity onPress={() => pickImage("faculty")} style={styles.facPicker} testID="pick-faculty-photo">
+            {facultyPhoto ? (
+              <Image source={{ uri: facultyPhoto }} style={{ width: "100%", height: "100%", borderRadius: 30 }} />
+            ) : (
+              <Ionicons name="person-add" size={22} color={colors.muted2} />
+            )}
+          </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Field testID="fac-name" value={facultyName} onChangeText={setFacultyName} placeholder="Faculty name" />
+            <Field testID="fac-degree" value={facultyDegree} onChangeText={setFacultyDegree} placeholder="Qualification" />
+          </View>
+        </View>
+        <Button title="Add Faculty" onPress={addFaculty} variant="secondary" testID="ed-add-faculty" />
+      </View>
+      {faculty.length > 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, marginTop: 12 }}>
+          {faculty.map((f: any) => (
+            <View key={f.id} style={styles.facCard}>
+              <TouchableOpacity onPress={() => removeFaculty(f.id)} style={styles.facRemove} testID={`fac-rm-${f.id}`}>
+                <Ionicons name="close-circle" size={18} color={colors.red} />
+              </TouchableOpacity>
+              {f.photo ? (
+                <Image source={{ uri: f.photo }} style={styles.facCardImg} />
+              ) : (
+                <View style={[styles.facCardImg, { backgroundColor: colors.navy3, alignItems: "center", justifyContent: "center" }]}>
+                  <Ionicons name="person" size={28} color={colors.muted} />
+                </View>
+              )}
+              <Text style={styles.facCardName} numberOfLines={1}>{f.name}</Text>
+              {!!f.degree && <Text style={styles.facCardDeg} numberOfLines={1}>{f.degree}</Text>}
+            </View>
+          ))}
+        </ScrollView>
+      ) : null}
 
       {err ? <Text style={{ color: colors.red, marginTop: 12 }}>{err}</Text> : null}
       <View style={{ height: 18 }} />
@@ -792,4 +902,17 @@ const styles = StyleSheet.create({
   summaryLbl: { fontFamily: fontFamily.mono, color: colors.muted, fontSize: 9, letterSpacing: 1.5, marginTop: 2, textTransform: "uppercase" },
   checkBox: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: colors.muted, alignItems: "center", justifyContent: "center" },
   feePill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
+  bannerPicker: { width: "100%", height: 160, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.navy2, overflow: "hidden", marginBottom: 14 },
+  imageEmpty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6 },
+  imageEmptyTxt: { color: colors.lavender, fontFamily: fontFamily.sansMed, fontSize: 13 },
+  imageHint: { color: colors.muted, fontFamily: fontFamily.mono, fontSize: 10, letterSpacing: 1 },
+  imageBadge: { position: "absolute", right: 10, top: 10, width: 28, height: 28, borderRadius: 14, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" },
+  logoPicker: { width: 64, height: 64, borderRadius: 18, backgroundColor: colors.navy2, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  facBox: { padding: 12, borderRadius: 14, backgroundColor: colors.navy2, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  facPicker: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.navy3, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  facCard: { width: 110, padding: 8, borderRadius: 12, backgroundColor: colors.navy2, borderWidth: 1, borderColor: colors.border, alignItems: "center" },
+  facCardImg: { width: 80, height: 80, borderRadius: 40, marginBottom: 6 },
+  facCardName: { color: colors.ivory, fontFamily: fontFamily.sansBold, fontSize: 11, textAlign: "center" },
+  facCardDeg: { color: colors.muted2, fontFamily: fontFamily.sans, fontSize: 10, textAlign: "center", marginTop: 2 },
+  facRemove: { position: "absolute", right: -4, top: -4, zIndex: 2 },
 });
