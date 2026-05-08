@@ -50,9 +50,9 @@ export default function Landing() {
           </Text>
 
           <View style={styles.statsRow}>
-            <Stat value="500+" label="Centres" />
-            <Stat value="12K+" label="Bookings" />
-            <Stat value="4.9★" label="Rating" />
+            <Stat value={fmt(stats.centres)} label="Centres" />
+            <Stat value={fmt(stats.bookings)} label="Bookings" />
+            <Stat value={`${stats.rating.toFixed(1)}★`} label="Rating" />
           </View>
 
           <View style={{ height: 28 }} />
