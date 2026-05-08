@@ -27,10 +27,6 @@ export default function Login() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const useDemo = () => {
-    setEmail("centre@lumiqo.com"); setPassword("centre2025");
-  };
-
   const submit = async () => {
     setError("");
     setBusy(true);
@@ -100,16 +96,6 @@ export default function Login() {
             {error ? <Text style={styles.errTxt} testID="auth-error">{error}</Text> : null}
 
             <Button testID="submit-auth" title={mode === "login" ? "Sign In" : "Create Account"} onPress={submit} loading={busy} />
-
-            {mode === "login" && (
-              <View style={styles.demoBox}>
-                <Text style={styles.demoTitle}>Quick Centre Admin Demo</Text>
-                <TouchableOpacity testID="demo-centre" onPress={useDemo} style={styles.demoBtn}>
-                  <Ionicons name="business" size={14} color={colors.violetL} />
-                  <Text style={styles.demoBtnTxt}>Fill demo centre admin</Text>
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
 
           <TouchableOpacity onPress={() => router.replace("/(customer)/browse")} style={{ marginTop: 24, alignSelf: "center" }} testID="browse-as-student">
