@@ -21,6 +21,7 @@ export default function Browse() {
 
   const [search, setSearch] = useState("");
   const [classFilter, setClassFilter] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<"recommended" | "rating" | "completeness">("recommended");
   const [centres, setCentres] = useState<Centre[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -32,14 +33,23 @@ export default function Browse() {
   const load = useCallback(async () => {
     try {
       const res = await api.listCentres({ class_level: classFilter || undefined, q: search || undefined });
-      setCentres(res);
+      let arr = res as Centre[];
+      if (sortBy === "rating") arr = [...arr].sort((a, b) => (b.rating || 0) - (a.rating || 0));
+      else if (sortBy === "completeness") arr = [...arr].sort((a, b) => (b.profile_completeness || 0) - (a.profile_completeness || 0));
+      else arr = [...arr].sort((a, b) => {
+        // recommended: verified first, then rating, then completeness
+        const va = a.verified ? 1 : 0; const vb = b.verified ? 1 : 0;
+        if (va !== vb) return vb - va;
+        return (b.rating || 0) - (a.rating || 0);
+      });
+      setCentres(arr);
     } catch (e) {
       console.warn(e);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [classFilter, search]);
+  }, [classFilter, search, sortBy]);
 
   const loadNotifs = useCallback(async () => {
     if (!user) { setUnreadCount(0); return; }
@@ -121,6 +131,15 @@ export default function Browse() {
               ))}
             </ScrollView>
 
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+              <Text style={[styles.sectionEyebrow, { marginBottom: 0 }]}>SORT BY</Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <SortPill label="Recommended" active={sortBy === "recommended"} onPress={() => setSortBy("recommended")} testID="sort-rec" />
+                <SortPill label="Top Rated" active={sortBy === "rating"} onPress={() => setSortBy("rating")} testID="sort-rating" />
+                <SortPill label="Most Complete" active={sortBy === "completeness"} onPress={() => setSortBy("completeness")} testID="sort-comp" />
+              </View>
+            </View>
+
             <TouchableOpacity testID="ai-pick-btn" onPress={fetchRecos} activeOpacity={0.85}>
               <LinearGradient
                 colors={["rgba(212,168,67,0.22)", "rgba(124,92,252,0.22)"]}
@@ -196,6 +215,14 @@ function Chip({ label, active, onPress, testID }: { label: string; active: boole
   );
 }
 
+function SortPill({ label, active, onPress, testID }: { label: string; active: boolean; onPress: () => void; testID?: string }) {
+  return (
+    <TouchableOpacity onPress={() => { Haptics.selectionAsync().catch(() => {}); onPress(); }} style={[styles.sortPill, active && styles.sortPillActive]} testID={testID}>
+      <Text style={[styles.sortPillTxt, active && { color: colors.gold }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
 function CentreCard({ centre, onPress, bannerFallback }: { centre: any; onPress: () => void; bannerFallback: string }) {
   const banner = centre.banner || bannerFallback;
   return (
@@ -205,7 +232,10 @@ function CentreCard({ centre, onPress, bannerFallback }: { centre: any; onPress:
       <View style={styles.cardBody}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardName} numberOfLines={1}>{centre.name}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={styles.cardName} numberOfLines={1}>{centre.name}</Text>
+              {centre.verified ? <Ionicons name="checkmark-circle" size={14} color={colors.gold} /> : null}
+            </View>
             {!!centre.location && <Text style={styles.cardSub}><Ionicons name="location" size={11} color={colors.gold} /> {centre.location}</Text>}
           </View>
           <View style={styles.ratingPill}>
@@ -278,4 +308,7 @@ const styles = StyleSheet.create({
   emptyBox: { alignItems: "center", paddingVertical: 40, gap: 8 },
   emptyTitle: { fontFamily: fontFamily.serif, color: colors.ivory, fontSize: 18 },
   emptyBody: { fontFamily: fontFamily.sans, color: colors.muted2, fontSize: 13, textAlign: "center", paddingHorizontal: 30 },
+  sortPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.navy2 },
+  sortPillActive: { borderColor: colors.gold, backgroundColor: "rgba(212,168,67,0.12)" },
+  sortPillTxt: { color: colors.muted2, fontFamily: fontFamily.sansMed, fontSize: 10 },
 });

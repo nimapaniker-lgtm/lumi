@@ -146,4 +146,28 @@ export const api = {
   exportAttendance: () => request("/export/attendance"),
   exportFees: () => request("/export/fees"),
   runNotifications: () => request("/admin/run-notifications", { method: "POST" }),
+
+  // verified flag
+  setVerified: (id: string, verified: boolean) =>
+    request(`/centres/${id}/verified`, { method: "PATCH", body: JSON.stringify({ verified }) }),
+
+  // tests / exams
+  listTests: (centre_id?: string) => request(`/tests${centre_id ? `?centre_id=${centre_id}` : ""}`),
+  createTest: (data: any) => request("/tests", { method: "POST", body: JSON.stringify(data) }),
+  delTest: (id: string) => request(`/tests/${id}`, { method: "DELETE" }),
+
+  // lead analytics
+  centreLeads: () => request("/analytics/centre/leads"),
+
+  // report card PDF
+  reportHtml: (rid: string) => request(`/reports/${rid}/html`),
+
+  // homework / daily diary
+  listHomework: () => request("/homework"),
+  createHomework: (data: any) => request("/homework", { method: "POST", body: JSON.stringify(data) }),
+  delHomework: (id: string) => request(`/homework/${id}`, { method: "DELETE" }),
+
+  // chatbot
+  chatbot: (message: string, history: { role: string; content: string }[] = []) =>
+    request("/chatbot", { method: "POST", body: JSON.stringify({ message, history }) }),
 };

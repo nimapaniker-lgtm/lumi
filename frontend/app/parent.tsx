@@ -14,11 +14,13 @@ export default function ParentDashboard() {
   const { user, signOut } = useAuth();
   const [data, setData] = useState<any>({ students: [] });
   const [refreshing, setRefreshing] = useState(false);
-  const [tab, setTab] = useState<"overview" | "timetable" | "notes" | "reports">("overview");
+  const [tab, setTab] = useState<"overview" | "timetable" | "notes" | "homework" | "tests" | "reports">("overview");
   const [activeIdx, setActiveIdx] = useState(0);
   const [timetable, setTimetable] = useState<any[]>([]);
   const [notes, setNotes] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
+  const [homework, setHomework] = useState<any[]>([]);
+  const [tests, setTests] = useState<any[]>([]);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -27,12 +29,15 @@ export default function ParentDashboard() {
       setData(d);
       const sid = (d as any).students?.[activeIdx]?.student?.id;
       if (sid) {
-        const [tt, ns, rp] = await Promise.all([
+        const [tt, ns, rp, hw, ts] = await Promise.all([
           api.getTimetable().catch(() => []),
           api.getNotes().catch(() => []),
           api.studentReports(sid).catch(() => []),
+          api.listHomework().catch(() => []),
+          api.listTests().catch(() => []),
         ]);
         setTimetable(tt as any); setNotes(ns as any); setReports(rp as any);
+        setHomework(hw as any); setTests(ts as any);
       }
     } catch (e: any) { Alert.alert("Error", e.message); }
     setRefreshing(false);
@@ -58,6 +63,9 @@ export default function ParentDashboard() {
           <Text style={styles.eyebrow}>PARENT • LIVE TRACKING</Text>
           <Text style={styles.title}>{user.name}</Text>
         </View>
+        <TouchableOpacity onPress={() => router.push("/help")} style={styles.icBtn} testID="p-help">
+          <Ionicons name="help-circle-outline" size={18} color={colors.lavender} />
+        </TouchableOpacity>
         <TouchableOpacity onPress={() => router.push("/notifications")} style={styles.icBtn} testID="p-notifs">
           <Ionicons name="notifications" size={18} color={colors.lavender} />
         </TouchableOpacity>
@@ -79,6 +87,8 @@ export default function ParentDashboard() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
         <TopTab id="overview" tab={tab} setTab={setTab} icon="home-outline" label="Overview" />
         <TopTab id="timetable" tab={tab} setTab={setTab} icon="time-outline" label="Timetable" />
+        <TopTab id="homework" tab={tab} setTab={setTab} icon="book-outline" label="Homework" />
+        <TopTab id="tests" tab={tab} setTab={setTab} icon="trophy-outline" label="Tests" />
         <TopTab id="notes" tab={tab} setTab={setTab} icon="document-text-outline" label="Notes" />
         <TopTab id="reports" tab={tab} setTab={setTab} icon="ribbon-outline" label="Reports" />
       </ScrollView>
@@ -190,7 +200,50 @@ export default function ParentDashboard() {
             {reports.map((r: any) => <ReportCard key={r.id} r={r} />)}
           </View>
         )}
+
+        {active && tab === "homework" && (
+          <View>
+            <Text style={styles.sectionTitle}>Homework</Text>
+            {homework.length === 0 && <Text style={{ color: colors.muted2 }}>No homework right now. Enjoy the break! 📚</Text>}
+            {homework.map((h: any) => (
+              <View key={h.id} style={styles.row}>
+                <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: "rgba(124,92,252,0.18)", alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="book" size={16} color={colors.lavender} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowName}>{h.title}</Text>
+                  <Text style={styles.rowSub}>{[h.subject, h.class_level].filter(Boolean).join(" • ")}{h.due_date ? ` • due ${h.due_date}` : ""}</Text>
+                  {!!h.description && <Text style={[styles.rowSub, { marginTop: 4, color: colors.lavender }]}>{h.description}</Text>}
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {active && tab === "tests" && (
+          <View>
+            <Text style={styles.sectionTitle}>Upcoming Tests</Text>
+            {tests.length === 0 && <Text style={{ color: colors.muted2 }}>No tests scheduled.</Text>}
+            {tests.map((t: any) => (
+              <View key={t.id} style={styles.row}>
+                <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: "rgba(212,168,67,0.18)", alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="trophy" size={18} color={colors.gold} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowName}>{t.title}</Text>
+                  <Text style={styles.rowSub}>{[t.subject, t.class_level].filter(Boolean).join(" • ")} • {t.date}{t.time ? ` ${t.time}` : ""}{t.venue ? ` • ${t.venue}` : ""}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
       </ScrollView>
+
+      <TouchableOpacity onPress={() => router.push("/chatbot")} style={[styles.fab, { bottom: insets.bottom + 16 }]} testID="p-bot-fab">
+        <LinearGradient colors={[colors.violet, colors.gold]} style={styles.fabGrad}>
+          <Ionicons name="sparkles" size={22} color={colors.ivory} />
+        </LinearGradient>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -265,4 +318,6 @@ const styles = StyleSheet.create({
   repAtt: { color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 12 },
   markLine: { flexDirection: "row", paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.border },
   repRemarks: { color: colors.muted2, fontFamily: fontFamily.sans, fontSize: 12, marginTop: 8, fontStyle: "italic" },
+  fab: { position: "absolute", right: 18, width: 56, height: 56, borderRadius: 28, overflow: "hidden", elevation: 6, shadowColor: colors.violet, shadowOpacity: 0.4, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
+  fabGrad: { flex: 1, alignItems: "center", justifyContent: "center" },
 });

@@ -742,6 +742,16 @@ class TimetableSlotIn(BaseModel):
     note: str = ""
 
 
+class TestEventIn(BaseModel):
+    title: str
+    subject: str = ""
+    class_level: str = ""
+    date: str  # YYYY-MM-DD
+    time: str = ""
+    venue: str = ""
+    note: str = ""
+
+
 class NoteIn(BaseModel):
     subject: str
     chapter: str
@@ -1071,9 +1081,26 @@ async def get_note(nid: str, user: dict = Depends(get_current_user)):
 async def create_note(payload: NoteIn, user: dict = Depends(require_roles("centre_admin"))):
     centre = await _resolve_centre_for_admin(user)
     doc = payload.model_dump()
-    doc.update({"id": str(uuid.uuid4()), "centre_id": centre["id"], "created_at": now_utc()})
+    # AI auto-tag note (best-effort, non-blocking failure)
+    tags: List[str] = []
+    try:
+        if doc.get("body") or doc.get("title"):
+            from emergentintegrations.llm.chat import LlmChat, UserMessage
+            chat = LlmChat(
+                api_key=os.environ["EMERGENT_LLM_KEY"],
+                session_id=f"tag-{uuid.uuid4()}",
+                system_message="You are a study-notes auto-tagger. Reply with ONLY a JSON list of 3-5 short topic tags (lowercase, single/two-word).",
+            ).with_model("openai", "gpt-4o-mini")
+            text = await chat.send_message(UserMessage(text=f"Subject: {doc.get('subject')}\nChapter: {doc.get('chapter')}\nTitle: {doc.get('title')}\nBody: {doc.get('body','')[:2000]}"))
+            import json, re
+            m = re.search(r"\[[\s\S]*?\]", text)
+            if m:
+                tags = json.loads(m.group(0))[:5]
+    except Exception as e:
+        logger.warning(f"auto-tag failed: {e}")
+    doc.update({"id": str(uuid.uuid4()), "centre_id": centre["id"], "tags": tags, "created_at": now_utc()})
     await db.notes.insert_one(doc)
-    return {"id": doc["id"], "ok": True}
+    return {"id": doc["id"], "tags": tags, "ok": True}
 
 
 @api.delete("/notes/{nid}")
@@ -1220,6 +1247,155 @@ async def export_fees(user: dict = Depends(require_roles("centre_admin"))):
     return {"csv": "\n".join(rows), "count": len(docs)}
 
 
+# Centre verified flag (super admin only)
+@api.patch("/centres/{centre_id}/verified")
+async def set_verified(centre_id: str, body: dict, user: dict = Depends(require_roles("super_admin"))):
+    val = bool(body.get("verified", True))
+    res = await db.centres.update_one({"id": centre_id}, {"$set": {"verified": val}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    await _log_activity(user, f"centre.{'verified' if val else 'unverified'}", centre_id)
+    return {"ok": True, "verified": val}
+
+
+# Tests / Exams scheduler
+@api.get("/tests")
+async def list_tests(centre_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    if user["role"] == "centre_admin":
+        centre = await _resolve_centre_for_admin(user); cid = centre["id"]
+    elif user["role"] == "parent":
+        sid = (user.get("linked_student_ids") or [None])[0]
+        s = await db.students.find_one({"id": sid}) if sid else None
+        cid = s["centre_id"] if s else None
+        if not cid: return []
+    else:
+        cid = centre_id
+        if not cid: return []
+    docs = await db.tests.find({"centre_id": cid}, {"_id": 0}).sort("date", 1).to_list(500)
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+@api.post("/tests")
+async def create_test(payload: TestEventIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    doc = payload.model_dump()
+    doc.update({"id": str(uuid.uuid4()), "centre_id": centre["id"], "created_at": now_utc()})
+    await db.tests.insert_one(doc)
+    # notify all linked parents
+    students = await db.students.find({"centre_id": centre["id"]}, {"_id": 0, "parent_email": 1}).to_list(500)
+    for s in students:
+        if s.get("parent_email"):
+            parent = await db.users.find_one({"email": s["parent_email"], "role": "parent"})
+            if parent:
+                await db.notifications.insert_one({
+                    "id": str(uuid.uuid4()), "user_id": parent["id"],
+                    "title": f"Upcoming {payload.title}",
+                    "body": f"{payload.subject or 'Test'} on {payload.date} {payload.time}",
+                    "type": "exam", "read": False, "created_at": now_utc(),
+                })
+    return serialize(doc)
+
+
+@api.delete("/tests/{tid}")
+async def delete_test(tid: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    await db.tests.delete_one({"id": tid, "centre_id": centre["id"]})
+    return {"ok": True}
+
+
+# Lead value / admission analytics per centre
+@api.get("/analytics/centre/leads")
+async def centre_lead_analytics(user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    cid = centre["id"]
+    total = await db.admissions.count_documents({"centre_id": cid})
+    accepted = await db.admissions.count_documents({"centre_id": cid, "status": "accepted"})
+    rejected = await db.admissions.count_documents({"centre_id": cid, "status": "rejected"})
+    pending = await db.admissions.count_documents({"centre_id": cid, "status": "pending"})
+    conversion = round((accepted / total) * 100) if total else 0
+    # last 7 days
+    seven = now_utc() - timedelta(days=7)
+    pipeline = [
+        {"$match": {"centre_id": cid, "created_at": {"$gte": seven}}},
+        {"$group": {"_id": {"$dateToString": {"format": "%Y-%m-%d", "date": "$created_at"}}, "count": {"$sum": 1}}},
+        {"$sort": {"_id": 1}},
+    ]
+    daily = []
+    async for d in db.admissions.aggregate(pipeline):
+        daily.append({"date": d["_id"], "count": d["count"]})
+    return {
+        "total": total, "accepted": accepted, "rejected": rejected, "pending": pending,
+        "conversion_pct": conversion, "daily": daily,
+    }
+
+
+# PDF report card export (returns HTML for client-side to print via expo-print)
+@api.get("/reports/{rid}/html")
+async def report_html(rid: str, user: dict = Depends(get_current_user)):
+    r = await db.reports.find_one({"id": rid}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="Not found")
+    # access control
+    if user["role"] == "parent":
+        if r["student_id"] not in (user.get("linked_student_ids") or []):
+            raise HTTPException(status_code=403, detail="Forbidden")
+    elif user["role"] == "centre_admin":
+        c = await _resolve_centre_for_admin(user)
+        if r.get("centre_id") != c["id"]:
+            raise HTTPException(status_code=403, detail="Forbidden")
+    student = await db.students.find_one({"id": r["student_id"]}, {"_id": 0})
+    centre = await db.centres.find_one({"id": r.get("centre_id")}, {"_id": 0})
+    rows = "".join(
+        f"<tr><td>{m.get('subject','')}</td><td style='text-align:right'>{m.get('score',0)}</td><td style='text-align:right'>{m.get('max',0)}</td></tr>"
+        for m in (r.get("marks") or [])
+    )
+    total_score = sum(m.get("score", 0) for m in (r.get("marks") or []))
+    total_max = sum(m.get("max", 0) for m in (r.get("marks") or []))
+    pct = round(100 * total_score / total_max) if total_max else 0
+    html = f"""<!DOCTYPE html><html><head><meta charset='utf-8'>
+    <style>
+      body {{ font-family: 'Helvetica', sans-serif; padding: 36px; color: #0B0F2E; }}
+      .header {{ display: flex; align-items: center; gap: 16px; border-bottom: 3px solid #D4A843; padding-bottom: 16px; margin-bottom: 24px; }}
+      h1 {{ font-size: 28px; margin: 0; color: #0B0F2E; }}
+      .eyebrow {{ color: #7C5CFC; font-size: 11px; letter-spacing: 3px; }}
+      .meta {{ color: #6B5FAA; font-size: 13px; }}
+      table {{ width: 100%; border-collapse: collapse; margin-top: 16px; }}
+      th, td {{ padding: 10px 8px; border-bottom: 1px solid #EDE8FF; font-size: 13px; }}
+      th {{ background: #FAF8F2; color: #0B0F2E; text-align: left; }}
+      .summary {{ display: flex; gap: 14px; margin: 20px 0; }}
+      .pill {{ flex: 1; background: #FAF8F2; padding: 14px; border-radius: 10px; }}
+      .pill .num {{ font-size: 22px; color: #D4A843; font-weight: bold; }}
+      .pill .lbl {{ font-size: 10px; color: #6B5FAA; letter-spacing: 2px; }}
+      .remarks {{ margin-top: 18px; padding: 14px; background: #FAF8F2; border-left: 4px solid #7C5CFC; font-style: italic; }}
+      .footer {{ margin-top: 30px; font-size: 11px; color: #6B5FAA; text-align: center; border-top: 1px solid #EDE8FF; padding-top: 12px; }}
+    </style></head><body>
+    <div class='header'>
+      <div>
+        <div class='eyebrow'>REPORT CARD</div>
+        <h1>{(centre or {}).get('name', 'Lumiqo Institute')}</h1>
+        <div class='meta'>{(centre or {}).get('location', '')}</div>
+      </div>
+    </div>
+    <h2 style='font-size:18px;margin:0 0 4px;'>{(student or {}).get('name', 'Student')}</h2>
+    <div class='meta'>{(student or {}).get('class_level','')} • {(student or {}).get('subject','')} • {r.get('period','')}</div>
+    <div class='summary'>
+      <div class='pill'><div class='num'>{pct}%</div><div class='lbl'>OVERALL</div></div>
+      <div class='pill'><div class='num'>{r.get('attendance_pct') if r.get('attendance_pct') is not None else '—'}%</div><div class='lbl'>ATTENDANCE</div></div>
+      <div class='pill'><div class='num'>{total_score}/{total_max}</div><div class='lbl'>TOTAL</div></div>
+    </div>
+    <table>
+      <thead><tr><th>Subject</th><th style='text-align:right'>Score</th><th style='text-align:right'>Max</th></tr></thead>
+      <tbody>{rows}</tbody>
+    </table>
+    {('<div class="remarks">"' + r['remarks'] + '"</div>') if r.get('remarks') else ''}
+    <div class='footer'>Generated by Lumiqo • {now_utc().strftime('%d %b %Y')}</div>
+    </body></html>"""
+    return {"html": html}
+
+
 # Smart notification trigger (manual run)
 @api.post("/admin/run-notifications")
 async def run_notifications(user: dict = Depends(require_roles("super_admin"))):
@@ -1255,9 +1431,118 @@ async def run_notifications(user: dict = Depends(require_roles("super_admin"))):
     return {"ok": True, "issued": issued}
 
 
-# Override get_centre to include profile_completeness
-async def __noop():
-    pass
+# ----------------------------- HOMEWORK / DAILY DIARY ------------------------
+class HomeworkIn(BaseModel):
+    title: str
+    subject: str = ""
+    class_level: str = ""
+    description: str = ""
+    due_date: str = ""  # YYYY-MM-DD
+    file_b64: str = ""
+    file_name: str = ""
+
+
+@api.get("/homework")
+async def list_homework(user: dict = Depends(get_current_user)):
+    if user["role"] == "centre_admin":
+        centre = await _resolve_centre_for_admin(user)
+        cid = centre["id"]
+        docs = await db.homework.find({"centre_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    elif user["role"] == "parent":
+        sids = user.get("linked_student_ids") or []
+        if not sids:
+            return []
+        s = await db.students.find_one({"id": sids[0]})
+        if not s:
+            return []
+        # filter by centre + matching class_level (or empty/general)
+        docs = await db.homework.find({
+            "centre_id": s["centre_id"],
+            "$or": [{"class_level": s.get("class_level", "")}, {"class_level": ""}, {"class_level": None}],
+        }, {"_id": 0}).sort("created_at", -1).to_list(500)
+    else:
+        return []
+    for d in docs:
+        if isinstance(d.get("created_at"), datetime):
+            d["created_at"] = iso(d["created_at"])
+    return docs
+
+
+@api.post("/homework")
+async def create_homework(payload: HomeworkIn, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    doc = payload.model_dump()
+    doc.update({"id": str(uuid.uuid4()), "centre_id": centre["id"], "created_at": now_utc()})
+    await db.homework.insert_one(doc)
+    # notify parents in matching class
+    q = {"centre_id": centre["id"]}
+    if payload.class_level:
+        q["class_level"] = payload.class_level
+    students = await db.students.find(q, {"_id": 0}).to_list(500)
+    for s in students:
+        if s.get("parent_email"):
+            parent = await db.users.find_one({"email": s["parent_email"], "role": "parent"})
+            if parent:
+                await db.notifications.insert_one({
+                    "id": str(uuid.uuid4()), "user_id": parent["id"],
+                    "title": f"New homework: {payload.title}",
+                    "body": f"{payload.subject} • due {payload.due_date or 'soon'}",
+                    "type": "homework", "read": False, "created_at": now_utc(),
+                })
+    return serialize(doc)
+
+
+@api.delete("/homework/{hid}")
+async def del_homework(hid: str, user: dict = Depends(require_roles("centre_admin"))):
+    centre = await _resolve_centre_for_admin(user)
+    await db.homework.delete_one({"id": hid, "centre_id": centre["id"]})
+    return {"ok": True}
+
+
+# ----------------------------- AI CHATBOT (Emergent LLM) ---------------------
+class ChatTurnIn(BaseModel):
+    role: str  # "user" | "assistant"
+    content: str
+
+
+class ChatIn(BaseModel):
+    message: str
+    history: List[ChatTurnIn] = []
+
+
+@api.post("/chatbot")
+async def chatbot(payload: ChatIn, user: dict = Depends(get_current_user)):
+    """AI study & platform helper. Uses Emergent LLM (gpt-4o-mini)."""
+    role = user.get("role", "guest")
+    sys_prompt = (
+        "You are Lumi, the friendly AI assistant for the Lumiqo tuition platform. "
+        f"You're chatting with a user whose role is '{role}'. "
+        "Help with: study questions, exam tips, finding tuition centres, navigating the app, "
+        "explaining homework concepts, and general academic guidance. "
+        "Be concise, warm, and use simple language. Use 1-3 short paragraphs, max 120 words. "
+        "If a question is outside academics or the platform, gently redirect."
+    )
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+        chat = LlmChat(
+            api_key=os.environ["EMERGENT_LLM_KEY"],
+            session_id=f"chat-{user['id']}",
+            system_message=sys_prompt,
+        ).with_model("openai", "gpt-4o-mini")
+        # replay last few turns for context
+        for turn in (payload.history or [])[-6:]:
+            if turn.role == "user":
+                await chat.send_message(UserMessage(text=turn.content))
+        reply = await chat.send_message(UserMessage(text=payload.message))
+        return {"reply": reply.strip()}
+    except Exception as e:
+        logger.warning(f"chatbot failed: {e}")
+        return {
+            "reply": (
+                "I'm having trouble connecting to my AI brain right now. "
+                "Please try again in a moment, or reach out to support at lumiqo@gmail.com 💛"
+            ),
+        }
 
 
 # ----------------------------- ROOT ------------------------------------------
@@ -1436,6 +1721,8 @@ async def seed():
     await db.notes.create_index("centre_id")
     await db.reports.create_index("student_id")
     await db.activity.create_index("created_at")
+    await db.tests.create_index("centre_id")
+    await db.homework.create_index("centre_id")
 
     sa_email = os.environ["SUPER_ADMIN_EMAIL"].lower()
     sa_pass = os.environ["SUPER_ADMIN_PASSWORD"]

@@ -6,14 +6,18 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system";
 import { Image } from "react-native";
+import * as Print from "expo-print";
+import * as Sharing from "expo-sharing";
 import { api } from "../src/api";
 import { useAuth } from "../src/auth";
 import { Field } from "../src/Field";
 import { Button } from "../src/Button";
 import { colors, fontFamily, CLASSES } from "../src/theme";
 
-type Tab = "overview" | "profile" | "appointments" | "admissions" | "students" | "attendance" | "fees" | "timetable" | "notes" | "analytics";
+type Tab = "overview" | "profile" | "appointments" | "admissions" | "students" | "attendance" | "fees" | "timetable" | "notes" | "homework" | "tests" | "reports" | "leads" | "analytics";
 
 export default function CentreAdmin() {
   const router = useRouter();
@@ -59,6 +63,12 @@ export default function CentreAdmin() {
           <Text style={styles.eyebrow}>CENTRE ADMIN</Text>
           <Text style={styles.title}>{centre?.name || "Welcome"}</Text>
         </View>
+        <TouchableOpacity onPress={() => router.push("/chatbot")} style={styles.icBtn} testID="centre-bot">
+          <Ionicons name="sparkles" size={18} color={colors.gold} />
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => router.push("/help")} style={styles.icBtn} testID="centre-help">
+          <Ionicons name="help-circle-outline" size={18} color={colors.lavender} />
+        </TouchableOpacity>
         <TouchableOpacity onPress={() => router.push("/notifications")} style={styles.icBtn} testID="centre-notifs">
           <Ionicons name="notifications" size={18} color={colors.lavender} />
         </TouchableOpacity>
@@ -77,6 +87,10 @@ export default function CentreAdmin() {
         <TopTab id="fees" tab={tab} setTab={setTab} icon="cash-outline" label="Fees" />
         <TopTab id="timetable" tab={tab} setTab={setTab} icon="time-outline" label="Timetable" />
         <TopTab id="notes" tab={tab} setTab={setTab} icon="document-text-outline" label="Notes" />
+        <TopTab id="homework" tab={tab} setTab={setTab} icon="book-outline" label="Homework" />
+        <TopTab id="tests" tab={tab} setTab={setTab} icon="trophy-outline" label="Tests" />
+        <TopTab id="reports" tab={tab} setTab={setTab} icon="ribbon-outline" label="Reports" />
+        <TopTab id="leads" tab={tab} setTab={setTab} icon="trending-up-outline" label="Leads" />
         <TopTab id="analytics" tab={tab} setTab={setTab} icon="bar-chart-outline" label="Analytics" />
       </ScrollView>
 
@@ -94,6 +108,10 @@ export default function CentreAdmin() {
           {tab === "fees" && <FeesTab centreId={centre?.id} />}
           {tab === "timetable" && <TimetableTab centreId={centre?.id} />}
           {tab === "notes" && <NotesTab centreId={centre?.id} />}
+          {tab === "homework" && <HomeworkTab centreId={centre?.id} />}
+          {tab === "tests" && <TestsTab centreId={centre?.id} />}
+          {tab === "reports" && <ReportsTab centreId={centre?.id} />}
+          {tab === "leads" && <LeadsTab centreId={centre?.id} />}
           {tab === "analytics" && <Analytics analytics={analytics} />}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -562,6 +580,8 @@ function NotesTab({ centreId }: any) {
   const [chapter, setChapter] = useState("");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [fileB64, setFileB64] = useState("");
+  const [fileName, setFileName] = useState("");
 
   const load = async () => {
     if (!centreId) return;
@@ -569,10 +589,24 @@ function NotesTab({ centreId }: any) {
   };
   useEffect(() => { load(); }, [centreId]);
 
+  const pickDoc = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
+      if (res.canceled) return;
+      const asset = res.assets?.[0];
+      if (!asset) return;
+      const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+      setFileB64(base64);
+      setFileName(asset.name || "attachment");
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } catch (e: any) { Alert.alert("Error", e.message); }
+  };
+
   const add = async () => {
     if (!title.trim() || !subject.trim()) { Alert.alert("Missing", "Subject and title required"); return; }
-    await api.createNote({ subject: subject.trim(), chapter: chapter.trim(), title: title.trim(), body, file_b64: "", file_name: "" });
-    setSubject(""); setChapter(""); setTitle(""); setBody(""); load();
+    const r: any = await api.createNote({ subject: subject.trim(), chapter: chapter.trim(), title: title.trim(), body, file_b64: fileB64, file_name: fileName });
+    if (r.tags?.length) Alert.alert("Auto-tagged", r.tags.join(", "));
+    setSubject(""); setChapter(""); setTitle(""); setBody(""); setFileB64(""); setFileName(""); load();
   };
   const del = async (id: string) => { await api.delNote(id); load(); };
 
@@ -586,7 +620,14 @@ function NotesTab({ centreId }: any) {
       </View>
       <Field label="Title" testID="nt-title" value={title} onChangeText={setTitle} placeholder="Quadratic equations" />
       <Field label="Notes" testID="nt-body" value={body} onChangeText={setBody} multiline numberOfLines={5} style={{ height: 120, textAlignVertical: "top" }} />
-      <Button title="Publish Note" onPress={add} variant="gold" testID="nt-add" />
+      <TouchableOpacity onPress={pickDoc} style={[styles.row, { gap: 12 }]} testID="nt-pick-doc">
+        <Ionicons name="document-attach" size={22} color={colors.gold} />
+        <Text style={{ color: fileB64 ? colors.gold : colors.lavender, fontFamily: fontFamily.sansMed, flex: 1 }}>
+          {fileB64 ? `📎 ${fileName} attached (${Math.round(fileB64.length * 3 / 4 / 1024)} KB)` : "Attach PDF or image (optional)"}
+        </Text>
+        {fileB64 ? <Ionicons name="checkmark-circle" size={18} color={colors.green} /> : <Ionicons name="add-circle-outline" size={18} color={colors.muted} />}
+      </TouchableOpacity>
+      <Button title="Publish Note (AI auto-tags it)" onPress={add} variant="gold" testID="nt-add" />
 
       <Text style={[styles.sectionTitle, { marginTop: 22 }]}>Published</Text>
       {notes.map((n) => (
@@ -597,6 +638,15 @@ function NotesTab({ centreId }: any) {
           <View style={{ flex: 1 }}>
             <Text style={styles.rowName}>{n.title}</Text>
             <Text style={styles.rowSub}>{n.subject} • {n.chapter}</Text>
+            {(n.tags || []).length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                {n.tags.slice(0, 4).map((t: string) => (
+                  <View key={t} style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999, backgroundColor: "rgba(124,92,252,0.18)" }}>
+                    <Text style={{ color: colors.lavender, fontSize: 9, fontFamily: fontFamily.mono }}>#{t}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
           <TouchableOpacity onPress={() => del(n.id)} style={{ padding: 6 }} testID={`nt-del-${n.id}`}><Ionicons name="trash" size={16} color={colors.red} /></TouchableOpacity>
         </View>
@@ -776,6 +826,265 @@ function AttendanceTab({ centreId }: any) {
         );
       })}
       {students.length === 0 && <Text style={{ color: colors.muted2 }}>Add students first to mark attendance.</Text>}
+    </View>
+  );
+}
+
+function HomeworkTab({ centreId }: any) {
+  const [items, setItems] = useState<any[]>([]);
+  const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("");
+  const [classLevel, setClassLevel] = useState("");
+  const [description, setDescription] = useState("");
+  const [dueDate, setDueDate] = useState("");
+
+  const load = async () => { try { setItems(await api.listHomework() as any); } catch {} };
+  useEffect(() => { if (centreId) load(); }, [centreId]);
+
+  const add = async () => {
+    if (!title.trim()) { Alert.alert("Missing", "Title is required"); return; }
+    await api.createHomework({ title: title.trim(), subject: subject.trim(), class_level: classLevel.trim(), description, due_date: dueDate });
+    setTitle(""); setSubject(""); setClassLevel(""); setDescription(""); setDueDate("");
+    load();
+  };
+  const del = async (id: string) => { await api.delHomework(id); load(); };
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Assign Homework</Text>
+      <Field label="Title" testID="hw-title" value={title} onChangeText={setTitle} placeholder="Algebra Worksheet 3" />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Field label="Subject" testID="hw-subject" value={subject} onChangeText={setSubject} placeholder="Math" /></View>
+        <View style={{ flex: 1 }}><Field label="Class (optional)" testID="hw-class" value={classLevel} onChangeText={setClassLevel} placeholder="10th Std" /></View>
+      </View>
+      <Field label="Due Date" testID="hw-due" value={dueDate} onChangeText={setDueDate} placeholder="2026-05-20" />
+      <Field label="Instructions" testID="hw-desc" value={description} onChangeText={setDescription} multiline numberOfLines={4} style={{ height: 100, textAlignVertical: "top" }} />
+      <Button title="Assign Homework" onPress={add} variant="gold" testID="hw-add" />
+
+      <Text style={[styles.sectionTitle, { marginTop: 22 }]}>Recent Assignments</Text>
+      {items.map((h) => (
+        <View key={h.id} style={styles.row}>
+          <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: "rgba(124,92,252,0.18)", alignItems: "center", justifyContent: "center" }}>
+            <Ionicons name="book" size={16} color={colors.lavender} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName}>{h.title}</Text>
+            <Text style={styles.rowSub}>{[h.subject, h.class_level].filter(Boolean).join(" • ") || "All classes"}{h.due_date ? ` • due ${h.due_date}` : ""}</Text>
+          </View>
+          <TouchableOpacity onPress={() => del(h.id)} style={{ padding: 6 }} testID={`hw-del-${h.id}`}><Ionicons name="trash" size={16} color={colors.red} /></TouchableOpacity>
+        </View>
+      ))}
+      {items.length === 0 && <Text style={{ color: colors.muted2 }}>No homework assigned yet.</Text>}
+    </View>
+  );
+}
+
+function TestsTab({ centreId }: any) {
+  const [items, setItems] = useState<any[]>([]);
+  const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("");
+  const [classLevel, setClassLevel] = useState("");
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("");
+  const [venue, setVenue] = useState("");
+
+  const load = async () => { try { setItems(await api.listTests() as any); } catch {} };
+  useEffect(() => { if (centreId) load(); }, [centreId]);
+
+  const add = async () => {
+    if (!title.trim() || !date.trim()) { Alert.alert("Missing", "Title and date are required"); return; }
+    await api.createTest({ title: title.trim(), subject: subject.trim(), class_level: classLevel.trim(), date, time, venue, note: "" });
+    setTitle(""); setSubject(""); setClassLevel(""); setDate(""); setTime(""); setVenue("");
+    load();
+  };
+  const del = async (id: string) => { await api.delTest(id); load(); };
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Schedule Test / Exam</Text>
+      <Field label="Test Title" testID="te-title" value={title} onChangeText={setTitle} placeholder="Mid-term Math Test" />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Field label="Subject" testID="te-subject" value={subject} onChangeText={setSubject} placeholder="Math" /></View>
+        <View style={{ flex: 1 }}><Field label="Class" testID="te-class" value={classLevel} onChangeText={setClassLevel} placeholder="10th Std" /></View>
+      </View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Field label="Date *" testID="te-date" value={date} onChangeText={setDate} placeholder="2026-06-15" /></View>
+        <View style={{ flex: 1 }}><Field label="Time" testID="te-time" value={time} onChangeText={setTime} placeholder="10:00" /></View>
+      </View>
+      <Field label="Venue" testID="te-venue" value={venue} onChangeText={setVenue} placeholder="Hall A" />
+      <Button title="Schedule & Notify Parents" onPress={add} variant="gold" testID="te-add" />
+
+      <Text style={[styles.sectionTitle, { marginTop: 22 }]}>Upcoming Tests</Text>
+      {items.map((t) => (
+        <View key={t.id} style={styles.row}>
+          <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: "rgba(212,168,67,0.15)", alignItems: "center", justifyContent: "center" }}>
+            <Ionicons name="trophy" size={16} color={colors.gold} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName}>{t.title}</Text>
+            <Text style={styles.rowSub}>{[t.subject, t.class_level].filter(Boolean).join(" • ")} • {t.date}{t.time ? ` ${t.time}` : ""}{t.venue ? ` • ${t.venue}` : ""}</Text>
+          </View>
+          <TouchableOpacity onPress={() => del(t.id)} style={{ padding: 6 }} testID={`te-del-${t.id}`}><Ionicons name="trash" size={16} color={colors.red} /></TouchableOpacity>
+        </View>
+      ))}
+      {items.length === 0 && <Text style={{ color: colors.muted2 }}>No tests scheduled.</Text>}
+    </View>
+  );
+}
+
+function ReportsTab({ centreId }: any) {
+  const [students, setStudents] = useState<any[]>([]);
+  const [studentId, setStudentId] = useState("");
+  const [period, setPeriod] = useState("");
+  const [marks, setMarks] = useState<any[]>([]);
+  const [mSubj, setMSubj] = useState("");
+  const [mScore, setMScore] = useState("");
+  const [mMax, setMMax] = useState("");
+  const [attPct, setAttPct] = useState("");
+  const [remarks, setRemarks] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [recent, setRecent] = useState<any[]>([]);
+
+  useEffect(() => { (async () => { if (centreId) try { setStudents(await api.listStudents() as any); } catch {} })(); }, [centreId]);
+  useEffect(() => {
+    (async () => {
+      if (studentId) try { setRecent(await api.studentReports(studentId) as any); } catch {}
+    })();
+  }, [studentId]);
+
+  const addMark = () => {
+    if (!mSubj.trim() || !mScore || !mMax) return;
+    setMarks((m) => [...m, { subject: mSubj.trim(), score: parseFloat(mScore), max: parseFloat(mMax) }]);
+    setMSubj(""); setMScore(""); setMMax("");
+  };
+  const save = async () => {
+    if (!studentId || !period.trim() || marks.length === 0) { Alert.alert("Missing", "Pick a student, set period & add at least one mark"); return; }
+    setBusy(true);
+    try {
+      await api.createReport({
+        student_id: studentId, period: period.trim(), marks,
+        attendance_pct: attPct ? parseFloat(attPct) : null, remarks,
+      });
+      setPeriod(""); setMarks([]); setRemarks(""); setAttPct("");
+      const r = await api.studentReports(studentId);
+      setRecent(r as any);
+      Alert.alert("Saved", "Report card created. Parents can now download the PDF.");
+    } catch (e: any) { Alert.alert("Error", e.message); }
+    finally { setBusy(false); }
+  };
+
+  const exportPdf = async (rid: string) => {
+    try {
+      const r: any = await api.reportHtml(rid);
+      const { uri } = await Print.printToFileAsync({ html: r.html, base64: false });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: "application/pdf", dialogTitle: "Share Report Card" });
+      } else {
+        Alert.alert("Saved", `PDF saved to ${uri}`);
+      }
+    } catch (e: any) { Alert.alert("Error", e.message); }
+  };
+
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>New Report Card</Text>
+      <Text style={styles.miniLbl}>Select Student</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 8 }}>
+        {students.map((s) => (
+          <TouchableOpacity key={s.id} onPress={() => setStudentId(s.id)} style={[styles.chipMini, studentId === s.id && styles.chipMiniActive]} testID={`rep-stu-${s.id}`}>
+            <Text style={[styles.chipMiniTxt, studentId === s.id && { color: colors.ivory }]}>{s.name}</Text>
+          </TouchableOpacity>
+        ))}
+        {students.length === 0 && <Text style={{ color: colors.muted2 }}>Add students first.</Text>}
+      </ScrollView>
+      <Field label="Period" testID="rep-period" value={period} onChangeText={setPeriod} placeholder="Term 1 / May 2026" />
+      <Field label="Attendance %" testID="rep-att" value={attPct} onChangeText={setAttPct} keyboardType="numeric" placeholder="92" />
+
+      <Text style={styles.miniLbl}>Add Marks (subject + score + max)</Text>
+      <View style={{ flexDirection: "row", gap: 6 }}>
+        <View style={{ flex: 2 }}><Field testID="rep-subj" value={mSubj} onChangeText={setMSubj} placeholder="Math" /></View>
+        <View style={{ flex: 1 }}><Field testID="rep-score" value={mScore} onChangeText={setMScore} keyboardType="numeric" placeholder="85" /></View>
+        <View style={{ flex: 1 }}><Field testID="rep-max" value={mMax} onChangeText={setMMax} keyboardType="numeric" placeholder="100" /></View>
+        <TouchableOpacity onPress={addMark} style={{ paddingHorizontal: 12, paddingVertical: 14, borderRadius: 12, backgroundColor: colors.violet, alignItems: "center", justifyContent: "center", marginBottom: 14 }} testID="rep-add-mark">
+          <Ionicons name="add" size={18} color={colors.ivory} />
+        </TouchableOpacity>
+      </View>
+      {marks.map((m, i) => (
+        <View key={i} style={[styles.row, { paddingVertical: 8 }]}>
+          <Text style={{ color: colors.ivory, flex: 1, fontFamily: fontFamily.sansMed }}>{m.subject}</Text>
+          <Text style={{ color: colors.gold, fontFamily: fontFamily.sansBold }}>{m.score}/{m.max}</Text>
+          <TouchableOpacity onPress={() => setMarks((arr) => arr.filter((_, j) => j !== i))} style={{ padding: 6, marginLeft: 8 }}><Ionicons name="close" size={14} color={colors.red} /></TouchableOpacity>
+        </View>
+      ))}
+      <Field label="Remarks" testID="rep-remarks" value={remarks} onChangeText={setRemarks} multiline numberOfLines={3} style={{ height: 80, textAlignVertical: "top" }} />
+      <Button title="Save Report Card" onPress={save} loading={busy} variant="gold" testID="rep-save" />
+
+      {recent.length > 0 && (
+        <>
+          <Text style={[styles.sectionTitle, { marginTop: 22 }]}>Recent Reports</Text>
+          {recent.map((r: any) => (
+            <View key={r.id} style={[styles.row, { gap: 10 }]}>
+              <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: "rgba(29,158,117,0.18)", alignItems: "center", justifyContent: "center" }}>
+                <Ionicons name="ribbon" size={16} color={colors.green} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowName}>{r.period}</Text>
+                <Text style={styles.rowSub}>{(r.marks || []).length} subjects{r.attendance_pct != null ? ` • ${r.attendance_pct}% attendance` : ""}</Text>
+              </View>
+              <TouchableOpacity onPress={() => exportPdf(r.id)} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(212,168,67,0.18)" }} testID={`rep-pdf-${r.id}`}>
+                <Ionicons name="download" size={12} color={colors.gold} />
+                <Text style={{ color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 11 }}>PDF</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+        </>
+      )}
+    </View>
+  );
+}
+
+function LeadsTab({ centreId }: any) {
+  const [data, setData] = useState<any>(null);
+  useEffect(() => { (async () => { if (centreId) try { setData(await api.centreLeads()); } catch {} })(); }, [centreId]);
+  if (!centreId) return <Text style={{ color: colors.muted2 }}>Create your centre first.</Text>;
+  if (!data) return <Text style={{ color: colors.muted2 }}>Loading…</Text>;
+  const max = Math.max(1, ...(data.daily || []).map((d: any) => d.count));
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Lead &amp; Conversion</Text>
+      <View style={styles.statsGrid}>
+        <StatCard label="Total Leads" value={data.total} icon="people" color={colors.violet} />
+        <StatCard label="Accepted" value={data.accepted} icon="checkmark-circle" color={colors.green} />
+        <StatCard label="Pending" value={data.pending} icon="time" color={colors.orange} />
+        <StatCard label="Conversion" value={`${data.conversion_pct}%`} icon="trending-up" color={colors.gold} />
+      </View>
+      <Text style={styles.miniLbl}>Last 7 Days</Text>
+      <View style={styles.barChart}>
+        {(data.daily || []).length === 0 ? (
+          <Text style={{ color: colors.muted2 }}>No leads in the last week.</Text>
+        ) : (
+          data.daily.map((d: any) => (
+            <View key={d.date} style={{ alignItems: "center", flex: 1, gap: 4 }}>
+              <View style={{ height: 100, justifyContent: "flex-end" }}>
+                <View style={{ width: 18, height: (d.count / max) * 100, backgroundColor: colors.gold, borderRadius: 4 }} />
+              </View>
+              <Text style={{ color: colors.muted2, fontSize: 9, fontFamily: fontFamily.mono }}>{d.date.slice(5)}</Text>
+              <Text style={{ color: colors.gold, fontSize: 11, fontFamily: fontFamily.sansBold }}>{d.count}</Text>
+            </View>
+          ))
+        )}
+      </View>
+      <View style={[styles.row, { backgroundColor: "rgba(124,92,252,0.10)", borderColor: colors.violet }]}>
+        <Ionicons name="bulb" size={20} color={colors.violetL} />
+        <Text style={{ color: colors.lavender, fontFamily: fontFamily.sans, fontSize: 12, flex: 1, marginLeft: 8 }}>
+          {data.conversion_pct >= 50
+            ? "Great conversion! Keep responding to admission requests within 24 hours."
+            : "Tip: Respond to pending admission requests faster — conversion peaks below 24h."}
+        </Text>
+      </View>
     </View>
   );
 }

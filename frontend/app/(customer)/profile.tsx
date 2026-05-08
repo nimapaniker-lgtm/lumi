@@ -1,16 +1,37 @@
-import React from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
+import React, { useState, useEffect } from "react";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Switch, Share } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "../../src/auth";
 import { colors, fontFamily } from "../../src/theme";
+
+const THEME_KEY = "lumiqo_theme";
 
 export default function Profile() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, signOut } = useAuth();
+  const [light, setLight] = useState(false);
+
+  useEffect(() => { AsyncStorage.getItem(THEME_KEY).then((v) => setLight(v === "light")); }, []);
+
+  const toggleTheme = async (val: boolean) => {
+    setLight(val);
+    await AsyncStorage.setItem(THEME_KEY, val ? "light" : "dark");
+    Alert.alert("Theme saved", `${val ? "Light" : "Dark"} mode saved. ${val ? "Restart-light theme will fully apply on next visit." : ""}`);
+  };
+
+  const shareApp = async () => {
+    try {
+      await Share.share({
+        message: "✨ Lumiqo — Premium tuition discovery & student-progress tracking. Find the right tuition centre near you. https://lumiqo.com",
+        title: "Lumiqo",
+      });
+    } catch {}
+  };
 
   const confirmLogout = () => {
     Alert.alert("Sign out?", "You'll need to sign in again.", [
@@ -53,9 +74,19 @@ export default function Profile() {
         )}
 
         <View style={{ marginTop: 22 }}>
+          <Row icon="sparkles-outline" label="Ask Lumi (AI Assistant)" onPress={() => router.push("/chatbot")} testID="row-chatbot" accent />
           <Row icon="notifications-outline" label="Notifications" onPress={() => router.push("/notifications")} testID="row-notifications" />
           {user?.role === "centre_admin" && <Row icon="business-outline" label="Centre Dashboard" onPress={() => router.push("/centre-admin")} testID="row-centre-admin" />}
           {user?.role === "super_admin" && <Row icon="shield-checkmark-outline" label="Super Admin Dashboard" onPress={() => router.push("/super-admin")} testID="row-super-admin" />}
+          <Row icon="help-circle-outline" label="Help & Contact" onPress={() => router.push("/help")} testID="row-help" />
+          <Row icon="share-social-outline" label="Share Lumiqo" onPress={shareApp} testID="row-share" />
+
+          <View style={styles.row}>
+            <View style={styles.rowIcon}><Ionicons name={light ? "sunny-outline" : "moon-outline"} size={18} color={colors.lavender} /></View>
+            <Text style={styles.rowTxt}>{light ? "Light" : "Dark"} Mode</Text>
+            <Switch value={light} onValueChange={toggleTheme} trackColor={{ true: colors.violet, false: colors.navy3 }} thumbColor={colors.gold} testID="theme-switch" />
+          </View>
+
           <Row icon="information-circle-outline" label="About Lumiqo" onPress={() => Alert.alert("Lumiqo", "Premium tuition centre discovery & booking platform.")} testID="row-about" />
           <Row icon="document-text-outline" label="Privacy & Terms" onPress={() => Alert.alert("Privacy", "We respect your privacy. Your data is stored securely.")} testID="row-privacy" />
         </View>
@@ -73,11 +104,13 @@ export default function Profile() {
   );
 }
 
-function Row({ icon, label, onPress, testID }: any) {
+function Row({ icon, label, onPress, testID, accent }: any) {
   return (
-    <TouchableOpacity onPress={onPress} style={styles.row} testID={testID}>
-      <View style={styles.rowIcon}><Ionicons name={icon} size={18} color={colors.lavender} /></View>
-      <Text style={styles.rowTxt}>{label}</Text>
+    <TouchableOpacity onPress={onPress} style={[styles.row, accent && { borderColor: colors.gold, backgroundColor: "rgba(212,168,67,0.08)" }]} testID={testID}>
+      <View style={[styles.rowIcon, accent && { backgroundColor: "rgba(212,168,67,0.18)" }]}>
+        <Ionicons name={icon} size={18} color={accent ? colors.gold : colors.lavender} />
+      </View>
+      <Text style={[styles.rowTxt, accent && { color: colors.gold }]}>{label}</Text>
       <Ionicons name="chevron-forward" size={16} color={colors.muted} />
     </TouchableOpacity>
   );

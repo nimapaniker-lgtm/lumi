@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, ActivityIndicator } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, ActivityIndicator, Share, Linking } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -52,13 +52,30 @@ export default function CentreDetail() {
               <Ionicons name="star" size={14} color={colors.gold} />
               <Text style={{ color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 12 }}>{(centre.rating || 4.7).toFixed(1)}</Text>
             </View>
+            <TouchableOpacity onPress={() => Share.share({ message: `Check out ${centre.name} on Lumiqo — ${centre.location}\n${process.env.EXPO_PUBLIC_BACKEND_URL || ""}/centre/${centre.id}` })} style={styles.iconBtn} testID="share-centre">
+              <Ionicons name="share-outline" size={18} color={colors.ivory} />
+            </TouchableOpacity>
           </View>
         </View>
 
         <View style={styles.body}>
           <Text style={styles.eyebrow}>{centre.location?.toUpperCase() || "TUITION CENTRE"}</Text>
-          <Text style={styles.title}>{centre.name}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text style={[styles.title, { flex: 1 }]}>{centre.name}</Text>
+            {centre.verified ? (
+              <View style={styles.verifiedPill}>
+                <Ionicons name="checkmark-circle" size={14} color={colors.gold} />
+                <Text style={styles.verifiedTxt}>Verified</Text>
+              </View>
+            ) : null}
+          </View>
           {!!centre.tagline && <Text style={styles.tagline}>{centre.tagline}</Text>}
+          {!!centre.maps_link && (
+            <TouchableOpacity onPress={() => Linking.openURL(centre.maps_link)} style={styles.mapsLinkBtn} testID="open-maps-detail">
+              <Ionicons name="map" size={14} color={colors.gold} />
+              <Text style={styles.mapsLinkTxt}>Open in Google Maps</Text>
+            </TouchableOpacity>
+          )}
 
           <View style={styles.metaRow}>
             {!!centre.timing && <Meta icon="time-outline" text={centre.timing} />}
@@ -204,4 +221,8 @@ const styles = StyleSheet.create({
   bookBar: { position: "absolute", left: 0, right: 0, bottom: 0, padding: 16, backgroundColor: "rgba(11,15,46,0.95)", borderTopWidth: 1, borderTopColor: colors.border, flexDirection: "row", alignItems: "center", gap: 12 },
   bookHint: { color: colors.muted, fontFamily: fontFamily.mono, fontSize: 9, letterSpacing: 1.5, textTransform: "uppercase" },
   bookFee: { color: colors.ivory, fontFamily: fontFamily.serif, fontSize: 18, marginTop: 2 },
+  verifiedPill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: "rgba(212,168,67,0.18)", borderWidth: 1, borderColor: "rgba(212,168,67,0.5)" },
+  verifiedTxt: { color: colors.gold, fontFamily: fontFamily.sansBold, fontSize: 11 },
+  mapsLinkBtn: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, marginTop: 10, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: "rgba(124,92,252,0.15)", borderWidth: 1, borderColor: colors.violet },
+  mapsLinkTxt: { color: colors.lavender, fontFamily: fontFamily.sansBold, fontSize: 12 },
 });

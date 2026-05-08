@@ -180,10 +180,16 @@ function Centres({ centres, reload, setCreating }: any) {
       {centres.map((c: any) => (
         <View key={c.id} style={styles.row}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.rowName}>{c.name}</Text>
-            <Text style={styles.rowSub}>{c.location} • ★ {(c.rating || 4.7).toFixed(1)}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={styles.rowName}>{c.name}</Text>
+              {c.verified ? <Ionicons name="checkmark-circle" size={14} color={colors.gold} /> : null}
+            </View>
+            <Text style={styles.rowSub}>{c.location} • ★ {(c.rating || 4.7).toFixed(1)} • {c.profile_completeness || 0}% complete</Text>
           </View>
           <Text style={[styles.statusTxt, { color: c.status === "active" ? colors.green : colors.red }]}>{c.status}</Text>
+          <TouchableOpacity onPress={async () => { await api.setVerified(c.id, !c.verified); reload(); }} style={{ padding: 6 }} testID={`verify-${c.id}`}>
+            <Ionicons name={c.verified ? "shield-checkmark" : "shield-outline"} size={20} color={c.verified ? colors.gold : colors.muted2} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => toggle(c)} style={{ padding: 6 }} testID={`toggle-${c.id}`}>
             <Ionicons name={c.status === "active" ? "pause-circle" : "play-circle"} size={22} color={colors.gold} />
           </TouchableOpacity>
